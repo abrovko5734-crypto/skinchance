@@ -1,445 +1,161 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { calcOdds, targetForChance, targetForMult, type Odds, type Outcome } from './lib/odds'
-import { sound } from './lib/sound'
-import { load, money, save, usdToDp } from './lib/storage'
-import { catalog } from './services/itemCatalog'
-import { upgradeApi, type UpgradeResult } from './services/upgradeService'
-import type { Entry, Item, Query } from './services/types'
+import { useCallback, useEffect, useState } from 'react'
 import { Navbar, type Tab } from './components/Navbar'
-import { SourceSkinCard, TargetSkinCard } from './components/SkinCards'
-import { UpgradeWheel, type WheelHandle } from './components/UpgradeWheel'
-import { SkinSelectorModal } from './components/SkinSelectorModal'
-import { CloverX2Animation } from './components/CloverX2Animation'
-import { UpgradeResultModal } from './components/UpgradeResultModal'
-import { UpgradeHistory, type HistoryRow } from './components/UpgradeHistory'
-import { Clover } from './components/ui'
-import { fetchMe, deltaBalance, type AuthState, type User, isAdminUser } from './lib/auth'
-import { LoginScreen } from './components/LoginScreen'
-import { CasesPage, type CaseWin } from './components/CasesPage'
 import { HomePage } from './components/HomePage'
-import { ContractsPage } from './components/ContractsPage'
-import { InventoryPage } from './components/InventoryPage'
-import { AdminPanel } from './components/AdminPanel'
+import { ShopPage } from './components/ShopPage'
+import { SkinLabPage } from './components/SkinLabPage'
 import { ProfilePage } from './components/ProfilePage'
-import { TopUpModal } from './components/TopUpModal'
+import { AdminPanel } from './components/AdminPanel'
+import { fetchMe, emitEvent, isAdminUser, type AuthState, type User } from './lib/auth'
+import { load, save, loadCurrency, saveCurrency } from './lib/storage'
+import { fetchRates, convertUsd, formatMoney } from './services/currency'
+import { catalog } from './services/itemCatalog'
+import type { Currency, Item, LabProgress, Order, Rates } from './services/types'
+import { LAB_LEVELS } from './services/types'
 
-interface Inv { uid: string; itemId: string; price?: number }
 const uid = () => Math.random().toString(36).slice(2, 10)
+const EMPTY_LAB: LabProgress = { level: 1, xp: 0, xpToNext: 100, title: 'Новичок', achievements: [], dailyStreak: 0, lastDaily: null, collections: {} }
 
-const SEED: HistoryRow[] = [
-  { id: 's1', player: 'Nord', hue: 150, src: 'P90 | Asiimov', srcPrice: 135, dst: 'AWP | Hyper Beast', dstPrice: 1250, status: 'win' },
-  { id: 's2', player: 'Vektor', hue: 30, src: 'Tec-9 | Fuel Injector', srcPrice: 65, dst: 'AK-47 | Redline', dstPrice: 480, status: 'clover' },
-  { id: 's3', player: 'Lira', hue: 260, src: 'AWP | Asiimov', srcPrice: 1580, status: 'fail' },
-]
-
-interface Stats { cases: number; upgrades: number; contracts: number }
-const EMPTY_STATS: Stats = { cases: 0, upgrades: 0, contracts: 0 }
-
-type Phase = 'idle' | 'spinning' | 'clover' | 'result'
+function calcLab(xp: number, prev: LabProgress): LabProgress {
+  let level = 1, title = 'Новичок'
+  for (const l of LAB_LEVELS) { if (xp >= l.xp) { level = l.level; title = l.title } }
+  const next = LAB_LEVELS.find((l) => l.level === level + 1)
+  return { ...prev, level, xp, title, xpToNext: next ? next.xp - xp : 0 }
+}
 
 export default function App() {
   const [auth, setAuth] = useState<AuthState>({ status: 'loading' })
-  useEffect(() => {
-    fetchMe().then((a) => {
-      if (a.status === 'out' && new URLSearchParams(location.search).get('auth_error')) {
-        setAuth({ status: 'out', error: 'Не удалось войти через Steam' })
-      } else setAuth(a)
-    })
-  }, [])
-
-  const userKey = auth.status === 'in' ? auth.user.id : 'none'
-  const [balance, setBalance] = useState(0)
-  const [inv, setInv] = useState<Inv[]>([])
-  const [history, setHistory] = useState<HistoryRow[]>(SEED)
-  const [soundOn, setSoundOn] = useState(true)
   const [tab, setTab] = useState<Tab>('home')
-  const [wins, setWins] = useState<CaseWin[]>([])
-  const [stats, setStats] = useState<Stats>(EMPTY_STATS)
-  const [openCaseId, setOpenCaseId] = useState<string | null>(null)
+  const [currency, setCurrencyState] = useState<Currency>('UAH')
+  const [rates, setRates] = useState<Rates>({ UAH: 41.5, RUB: 97, USD: 1, updatedAt: new Date().toISOString(), source: 'init' })
+  const [orders, setOrders] = useState<Order[]>([])
+  const [lab, setLab] = useState<LabProgress>(EMPTY_LAB)
+  const [promoHistory, setPromoHistory] = useState<{ code: string; at: string }[]>([])
   const [toasts, setToasts] = useState<{ id: string; m: string }[]>([])
-  const [ready, setReady] = useState(false)
-  const [showTopUp, setShowTopUp] = useState(false)
-
-  const [srcUid, setSrcUid] = useState<string | null>(null)
-  const [tgtId, setTgtId] = useState<string | null>(null)
-  const [phase, setPhase] = useState<Phase>('idle')
-  const [res, setRes] = useState<UpgradeResult | null>(null)
-  const [landed, setLanded] = useState<Outcome | null>(null)
-  const [picker, setPicker] = useState<'source' | 'target' | null>(null)
-  const [fx, setFx] = useState<{ source: Item; first: Item; final: Item; quick: boolean; done: () => void } | null>(null)
-  const [itemsCache, setItemsCache] = useState<Record<string, Item>>({})
-  const refreshedInventory = useRef('')
-  const wheelRef = useRef<WheelHandle>(null)
+  const [promoInput, setPromoInput] = useState('')
+  const [checkoutItem, setCheckoutItem] = useState<Item | null>(null)
 
   const toast = useCallback((m: string) => {
-    const id = uid()
-    setToasts((t) => [...t, { id, m }])
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 3500)
+    const id = uid(); setToasts((t) => [...t, { id, m }]); setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 3500)
   }, [])
+  const setCurrency = (c: Currency) => { setCurrencyState(c); saveCurrency(c) }
 
+  useEffect(() => { fetchMe().then(setAuth); setCurrencyState(loadCurrency()); fetchRates().then(setRates); catalog.load() }, [])
+  const userKey = auth.status === 'in' ? auth.user.id : 'guest'
   useEffect(() => {
     if (auth.status !== 'in') return
-    // Баланс только с сервера (Redis) — не из localStorage
-    setBalance(auth.balance ?? 0)
-    setInv(load<Inv[]>(`inv.${userKey}`, []))
-    setHistory(load<HistoryRow[]>(`hist.${userKey}`, SEED))
-    setWins(load<CaseWin[]>(`wins.${userKey}`, []))
-    setStats(load<Stats>(`stats.${userKey}`, EMPTY_STATS))
-    setReady(true)
-    catalog.load()
+    setOrders(load(`orders.${userKey}`, [])); setLab(load(`lab.${userKey}`, EMPTY_LAB)); setPromoHistory(load(`promo.${userKey}`, []))
   }, [auth, userKey])
+  useEffect(() => { if (auth.status === 'in') save(`orders.${userKey}`, orders) }, [orders, userKey, auth])
+  useEffect(() => { if (auth.status === 'in') save(`lab.${userKey}`, lab) }, [lab, userKey, auth])
+  useEffect(() => { if (auth.status === 'in') save(`promo.${userKey}`, promoHistory) }, [promoHistory, userKey, auth])
 
-  useEffect(() => { if (ready) save(`inv.${userKey}`, inv) }, [inv, userKey, ready])
-  useEffect(() => { if (ready) save(`hist.${userKey}`, history.slice(0, 50)) }, [history, userKey, ready])
-  useEffect(() => { if (ready) save(`wins.${userKey}`, wins.slice(0, 30)) }, [wins, userKey, ready])
-  useEffect(() => { if (ready) save(`stats.${userKey}`, stats) }, [stats, userKey, ready])
-  useEffect(() => { sound.enabled = soundOn }, [soundOn])
+  const user: User | null = auth.status === 'in' ? auth.user : null
+  const isAdmin = isAdminUser(user)
 
-  /** Синхронизация баланса с сервером */
-  const applyDelta = useCallback(async (amount: number): Promise<boolean> => {
-    const res = await deltaBalance(amount)
-    if (!res.ok) {
-      toast(res.message || 'Недостаточно DP')
-      if (typeof res.balance === 'number') setBalance(res.balance)
-      return false
-    }
-    setBalance(res.balance)
-    return true
+  const addXp = useCallback((amount: number) => {
+    setLab((prev) => {
+      const next = calcLab(prev.xp + amount, prev)
+      if (next.level > prev.level) {
+        toast(`Новый уровень Skin Lab: ${next.title}!`)
+        const ach = [...prev.achievements]
+        if (!ach.includes(`Уровень ${next.level}`)) ach.push(`Уровень ${next.level}`)
+        return { ...next, achievements: ach }
+      }
+      return next
+    })
   }, [toast])
 
-  const remember = useCallback((list: Item[]) => {
-    setItemsCache((c) => {
-      const n = { ...c }
-      for (const it of list) n[it.id] = it
-      return n
+  const claimDaily = () => {
+    setLab((prev) => {
+      const today = new Date().toISOString()
+      const yesterday = new Date(Date.now() - 86400000).toDateString()
+      const last = prev.lastDaily ? new Date(prev.lastDaily).toDateString() : ''
+      const streak = last === yesterday ? prev.dailyStreak + 1 : 1
+      toast(`+25 XP · серия ${streak} дн.`)
+      return calcLab(prev.xp + 25, { ...prev, dailyStreak: streak, lastDaily: today })
     })
-  }, [])
+  }
 
-  useEffect(() => {
-    if (!ready) return
-    ;(async () => {
-      const missing = [...new Set(inv.filter((i) => !itemsCache[i.itemId]).map((i) => i.itemId))]
-      const loaded: Item[] = []
-      for (const id of missing) {
-        const it = await catalog.byId(id)
-        if (it) loaded.push(it)
-      }
-      if (loaded.length) remember(loaded)
-    })()
-  }, [inv, ready]) // eslint-disable-line
+  const handleBuy = (item: Item) => {
+    if (auth.status !== 'in') { toast('Войдите через Steam, чтобы купить'); return }
+    setCheckoutItem(item)
+  }
 
-  const inventoryEntries = useMemo(() => {
-    return inv
-      .map((i) => {
-        const item = itemsCache[i.itemId]
-        if (!item) return null
-        const price = item.price ?? 0
-        return { item: { ...item, price }, uid: i.uid } as Entry
-      })
-      .filter(Boolean) as Entry[]
-  }, [inv, itemsCache])
-
-  useEffect(() => {
-    if (!ready || inventoryEntries.length === 0) return
-    const key = inventoryEntries.map((e) => e.uid).join(',')
-    if (refreshedInventory.current === key) return
-    refreshedInventory.current = key
-    const items = inventoryEntries.slice(0, 20).map((e) => e.item)
-    catalog.refreshPrices(items).then(() => remember(items))
-  }, [ready, inventoryEntries, remember])
-
-  const source = srcUid ? inventoryEntries.find((e) => e.uid === srcUid)?.item ?? null : null
-  const target = tgtId ? itemsCache[tgtId] ?? null : null
-  // Display odds: force clover check stable for UI by not re-rolling appear on every render
-  // We compute base odds without random clover for display; actual roll uses random in perform
-  const odds: Odds = useMemo(() => {
-    if (!source || !target) return calcOdds(0, 0)
-    // For UI show potential clover (force true if win>=5) so user sees max clover sector
-    const base = calcOdds(source.price ?? 0, target.price ?? 0, undefined, true)
-    // But if win < 5, clover already 0
-    return base
-  }, [source, target])
-
-  const busy = phase === 'spinning' || phase === 'clover'
-  const canGo = !!source && !!target && odds.valid && phase === 'idle'
-
-  const pickSource = useCallback(async (q: Query) => {
-    let list = inventoryEntries
-    if (q.text) {
-      const t = q.text.toLowerCase()
-      list = list.filter((e) => e.item.name.toLowerCase().includes(t))
+  const confirmPurchase = async () => {
+    if (!checkoutItem || auth.status !== 'in') return
+    const price = convertUsd(checkoutItem.basePriceUsd ?? 0, currency, rates)
+    const orderId = `ord_${Date.now()}_${uid()}`
+    const order: Order = {
+      order_id: orderId, user_id: auth.user.id, skin_id: checkoutItem.id, skin_name: checkoutItem.name,
+      price, currency, payment_status: 'paid', purchased_at: new Date().toISOString(), transaction_id: `tx_${uid()}`,
     }
-    if (q.category !== 'all') list = list.filter((e) => e.item.category === q.category)
-    return list
-  }, [inventoryEntries])
+    setOrders((o) => [order, ...o]); setCheckoutItem(null)
+    toast(`Покупка успешна: ${checkoutItem.name}`); addXp(15)
+    await emitEvent('order.paid', { order_id: order.order_id, user_id: order.user_id, skin_id: order.skin_id, skin_name: order.skin_name, price: order.price, currency: order.currency, payment_status: order.payment_status, purchased_at: order.purchased_at, transaction_id: order.transaction_id }, order.order_id)
+  }
 
-  const pickTarget = useCallback(async (q: Query) => {
-    const list = await catalog.search(q)
-    const items = list.slice(0, 20).map((e) => e.item)
-    await catalog.refreshPrices(items)
-    remember(items)
-    return list
-  }, [remember])
-
-  const addItem = useCallback((itemId: string, price?: number, item?: Item): string => {
-    const nid = uid()
-    setInv((prev) => [...prev, { uid: nid, itemId, price }])
-    if (item) remember([item])
-    return nid
-  }, [remember])
-
-  const removeItems = useCallback((uids: string[]) => {
-    setInv((prev) => prev.filter((i) => !uids.includes(i.uid)))
-  }, [])
-
-  const sellItem = useCallback(async (u: string, price: number) => {
-    setInv((prev) => prev.filter((i) => i.uid !== u))
-    await applyDelta(usdToDp(price)) // USD market value → DP (1 DP = 0.50 грн)
-  }, [applyDelta])
-
-  const sellAll = useCallback(async () => {
-    const total = inventoryEntries.reduce((s, e) => s + (e.item.price ?? 0), 0)
-    if (total <= 0) return
-    setInv([])
-    await applyDelta(usdToDp(total))
-  }, [inventoryEntries, applyDelta])
-
-  const applyPreset = async (kind: 'chance' | 'mult', value: number) => {
-    if (!source) {
-      toast('Сначала выберите предмет')
+  const redeemPromo = async () => {
+    if (auth.status !== 'in') { toast('Войдите, чтобы активировать промокод'); return }
+    const code = promoInput.trim()
+    if (!code) return
+    if (code.toLowerCase() === 'start2027') {
+      if (promoHistory.some((p) => p.code.toLowerCase() === 'start2027')) { toast('Промокод уже использован'); return }
+      const targetUsd = 45 / rates.UAH
+      const entries = await catalog.search({ text: '', category: 'all', weapon: '', rarity: '', min: targetUsd * 0.4, max: targetUsd * 2.2, sort: 'price-asc' })
+      const reward = entries[0]?.item
+      if (reward) {
+        const order: Order = {
+          order_id: `promo_${Date.now()}_${uid()}`, user_id: auth.user.id, skin_id: reward.id, skin_name: reward.name,
+          price: 0, currency, promo_code: 'Start2027', payment_status: 'paid', purchased_at: new Date().toISOString(),
+        }
+        setOrders((o) => [order, ...o]); setPromoHistory((h) => [...h, { code: 'Start2027', at: new Date().toISOString() }]); setPromoInput('')
+        toast(`Промокод активирован! Скин: ${reward.name}`); addXp(30)
+        await emitEvent('promo.redeemed', { code: 'Start2027', user_id: auth.user.id, reward_type: 'skin', reward_value: reward.basePriceUsd, reward_currency: 'USD', redeemed_at: new Date().toISOString() })
+      } else toast('Нет подходящего скина для награды')
       return
     }
-    const price = source.price ?? 0
-    const targetPrice = kind === 'chance' ? targetForChance(price, value) : targetForMult(price, value)
-    const item = await catalog.closest(targetPrice * 1.15, targetPrice * 0.7, source)
-    if (item && item.id !== source.id && (item.price ?? 0) > price) {
-      remember([item])
-      setTgtId(item.id)
-      setLanded(null)
-      sound.play('select')
-    } else {
-      toast('Не найден подходящий скин')
-    }
+    toast('Промокод не найден или неактивен')
   }
 
-  const go = async () => {
-    if (!canGo || !source || !target) return
-    setPhase('spinning')
-    setLanded(null)
-    try {
-      const result = await upgradeApi.perform(source, target)
-      setRes(result)
-      await wheelRef.current?.spin(result.roll, result.odds)
-      setLanded(result.steps[0].outcome)
-
-      if (result.steps.length > 1 && result.outcome === 'clover' && result.first && result.final) {
-        setPhase('clover')
-        await new Promise<void>((resolve) => {
-          setFx({
-            source,
-            first: result.first!,
-            final: result.final!,
-            quick: false,
-            done: () => { setFx(null); resolve() },
-          })
-        })
-      }
-
-      if (srcUid) setInv((prev) => prev.filter((i) => i.uid !== srcUid))
-      if (result.outcome === 'win' || (result.outcome === 'clover' && result.final)) {
-        const won = result.final ?? result.target
-        addItem(won.id)
-        remember([won])
-      }
-
-      const userName = auth.status === 'in' ? auth.user.name : 'Вы'
-      setStats((s) => ({ ...s, upgrades: s.upgrades + 1 }))
-      setHistory((h) => [
-        {
-          id: uid(),
-          player: userName,
-          you: true,
-          hue: Math.floor(Math.random() * 360),
-          src: source.name,
-          srcPrice: source.price ?? 0,
-          dst: (result.final ?? result.target).name,
-          dstPrice: (result.final ?? result.target).price ?? 0,
-          status: (result.outcome === 'clover' && result.final ? 'clover' : result.outcome === 'win' ? 'win' : 'fail') as 'win' | 'clover' | 'fail',
-        },
-        ...h,
-      ].slice(0, 50))
-
-      setPhase('result')
-      setSrcUid(null)
-    } catch (e: any) {
-      toast(e?.message || 'Ошибка апгрейда')
-      setPhase('idle')
-    }
-  }
-
-  const handleWin = useCallback((w: CaseWin) => {
-    setWins((prev) => [w, ...prev].slice(0, 30))
-    setStats((s) => ({ ...s, cases: s.cases + 1 }))
-  }, [])
-
-  const handleOpenCase = useCallback((c: { id: string }) => {
-    setOpenCaseId(c.id)
-    setTab('cases')
-  }, [])
-
-  if (auth.status === 'loading') {
-    return (
-      <div className="app loading">
-        <Clover size={48} className="spin-clover" />
-        <p>Загрузка…</p>
-      </div>
-    )
-  }
-
-  if (auth.status === 'out') {
-    return <LoginScreen error={auth.error} />
-  }
-
-  const user: User = auth.user
-  const shownOdds = res && phase !== 'idle' ? res.odds : odds
-  const invValue = inventoryEntries.reduce((s, e) => s + (e.item.price ?? 0), 0)
+  if (auth.status === 'loading') return <div className="app-shell" style={{ paddingTop: 80, textAlign: 'center', color: 'var(--text-muted)' }}>Загрузка…</div>
 
   return (
-    <div className="app">
-      <Navbar
-        balance={balance}
-        user={user}
-        onTopUp={() => setShowTopUp(true)}
-        sound={soundOn}
-        onSound={() => setSoundOn((s) => !s)}
-        tab={tab}
-        onTab={setTab}
-      />
-
-      <main className="main">
-        {tab === 'home' && (
-          <HomePage
-            user={user}
-            balance={balance}
-            invCount={inventoryEntries.length}
-            invValue={invValue}
-            wins={wins}
-            history={history}
-            stats={stats}
-            onGo={setTab}
-            onOpenCase={handleOpenCase}
-          />
-        )}
-        {tab === 'cases' && (
-          <CasesPage
-            balance={balance}
-            onSpend={applyDelta}
-            onAddItem={addItem}
-            onSell={sellItem}
-            onWin={handleWin}
-            onToast={toast}
-            openCaseId={openCaseId}
-            onOpenCaseHandled={() => setOpenCaseId(null)}
-          />
-        )}
-        {tab === 'contracts' && (
-          <ContractsPage
-            inventory={inventoryEntries}
-            onRemoveItems={removeItems}
-            onAddItem={addItem}
-            onContract={() => setStats((s) => ({ ...s, contracts: s.contracts + 1 }))}
-            onToast={toast}
-          />
-        )}
-        {tab === 'inventory' && (
-          <InventoryPage inventory={inventoryEntries} onSell={sellItem} onSellAll={sellAll} onToast={toast} />
-        )}
-        {tab === 'profile' && (
-          <ProfilePage user={user} balance={balance} invCount={inventoryEntries.length} invValue={invValue} onTopUp={() => setShowTopUp(true)} />
-        )}
-        {tab === 'admin' && (
-          <AdminPanel user={user} balance={balance} onBalance={setBalance} onAddItem={addItem} onToast={toast} />
-        )}
-
-        {tab === 'upgrade' && (
-          <>
-            <div className="upgrade-layout">
-              <SourceSkinCard
-                item={source}
-                disabled={busy}
-                onSelect={() => { sound.play('select'); setPicker('source') }}
-                onClear={() => { setSrcUid(null); sound.play('select') }}
-              />
-              <div className="wheel-col">
-                <UpgradeWheel ref={wheelRef} odds={shownOdds} landed={landed} spinning={phase === 'spinning'} />
-                <div className="presets">
-                  <button className="preset" disabled={!source || busy} onClick={() => applyPreset('chance', 80)}>Лёгкий</button>
-                  <button className="preset" disabled={!source || busy} onClick={() => applyPreset('chance', 55)}>Средний</button>
-                  <button className="preset" disabled={!source || busy} onClick={() => applyPreset('chance', 35)}>Риск</button>
-                  <button className="preset" disabled={!source || busy} onClick={() => applyPreset('mult', 5)}>5×</button>
-                  <button className="preset" disabled={!source || busy} onClick={() => applyPreset('mult', 10)}>10×</button>
-                </div>
-                <button className="btn go" disabled={!canGo} onClick={go}>
-                  {phase === 'spinning' ? 'Вращение…' : 'Апгрейд'}
-                </button>
-                <div className="odds odds-clean" aria-live="polite">
-                  <div className="o-clover">
-                    <span><Clover size={13} /> Clover</span>
-                    <b>{shownOdds.cloverActive ? 'активен ×2' : shownOdds.valid ? 'может выпасть' : '—'}</b>
-                  </div>
-                  <div>
-                    <span>Зона</span>
-                    <b className={shownOdds.valid ? 'zone-ok' : ''}>{shownOdds.valid ? 'зелёная' : '—'}</b>
-                  </div>
-                </div>
-                <p className="math">
-                  Зелёная зона — победа. Clover даёт ×2. Шансы скрыты — играй на удачу.
-                </p>
-              </div>
-              <TargetSkinCard
-                item={target}
-                source={source}
-                odds={odds}
-                disabled={busy}
-                onSelect={() => { sound.play('select'); setPicker('target') }}
-                onClear={() => { setTgtId(null); sound.play('select') }}
-              />
+    <div className="app-shell">
+      <Navbar tab={tab} setTab={setTab} currency={currency} setCurrency={setCurrency} user={user} isAdmin={isAdmin} ratesUpdated={rates.updatedAt} />
+      {tab === 'home' && <HomePage onShop={() => setTab('shop')} onLab={() => setTab('lab')} />}
+      {tab === 'shop' && <ShopPage currency={currency} rates={rates} onBuy={handleBuy} />}
+      {tab === 'lab' && <SkinLabPage progress={lab} onClaimDaily={claimDaily} onAddXp={addXp} />}
+      {tab === 'profile' && user && (
+        <div>
+          <div className="card" style={{ padding: 18, marginBottom: 20 }}>
+            <h3 style={{ marginBottom: 10 }}>Промокод</h3>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+              <input value={promoInput} onChange={(e) => setPromoInput(e.target.value)} placeholder="Введите промокод" style={{ flex: 1, minWidth: 160, background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 999, padding: '10px 16px' }} />
+              <button className="btn btn-primary" onClick={redeemPromo}>Активировать</button>
             </div>
-            <UpgradeHistory rows={history} />
-          </>
-        )}
-      </main>
-
-      {picker && (
-        <SkinSelectorModal
-          mode={picker === 'source' ? 'inventory' : 'catalog'}
-          fetcher={picker === 'source' ? pickSource : pickTarget}
-          selected={picker === 'source' ? srcUid ?? undefined : tgtId ?? undefined}
-          onClose={() => setPicker(null)}
-          onPick={(e) => {
-            sound.play('select')
-            if (picker === 'source') setSrcUid(e.uid!)
-            else { remember([e.item]); setTgtId(e.item.id) }
-            setLanded(null)
-            setPicker(null)
-          }}
-        />
+            <p style={{ fontSize: '0.8rem', color: 'var(--text-dim)', marginTop: 8 }}>Попробуйте <code style={{ color: 'var(--accent-2)' }}>Start2027</code></p>
+          </div>
+          <ProfilePage user={user} currency={currency} rates={rates} orders={orders} favorites={[]} lab={lab} promoHistory={promoHistory} />
+        </div>
       )}
-      {fx && <CloverX2Animation source={fx.source} first={fx.first} final={fx.final} quick={fx.quick} onDone={fx.done} />}
-      {phase === 'result' && res && (
-        <UpgradeResultModal
-          res={res}
-          onClose={() => { setPhase('idle'); setLanded(null) }}
-          onRepeat={() => { setPhase('idle'); setLanded(null); setRes(null) }}
-          onNew={() => { setPhase('idle'); setLanded(null); setPicker('source') }}
-        />
+      {tab === 'profile' && !user && <div className="empty"><h3>Войдите через Steam</h3><p>Чтобы открыть личный кабинет</p></div>}
+      {tab === 'admin' && isAdmin && <AdminPanel orders={orders} />}
+      {tab === 'admin' && !isAdmin && <div className="empty"><h3>Доступ запрещён</h3></div>}
+      {checkoutItem && (
+        <div className="modal-backdrop" onClick={() => setCheckoutItem(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h2>Подтверждение покупки</h2>
+            <p>{checkoutItem.name}</p>
+            <div style={{ fontSize: '1.35rem', fontWeight: 800, margin: '12px 0 20px' }}>{formatMoney(convertUsd(checkoutItem.basePriceUsd ?? 0, currency, rates), currency)}</div>
+            <p style={{ fontSize: '0.85rem', color: 'var(--text-dim)', marginBottom: 16 }}>Демо-режим: заказ записывается и отправляется в n8n. Подключите платёжный шлюз для боевых платежей.</p>
+            <div style={{ display: 'flex', gap: 10 }}>
+              <button className="btn btn-primary" style={{ flex: 1 }} onClick={confirmPurchase}>Подтвердить</button>
+              <button className="btn btn-ghost" onClick={() => setCheckoutItem(null)}>Отмена</button>
+            </div>
+          </div>
+        </div>
       )}
-      {showTopUp && <TopUpModal onClose={() => setShowTopUp(false)} />}
-      <div className="toasts" aria-live="polite">
-        {toasts.map((t) => (
-          <div key={t.id} className="toast">{t.m}</div>
-        ))}
-      </div>
+      <div className="toasts">{toasts.map((t) => <div key={t.id} className="toast">{t.m}</div>)}</div>
     </div>
   )
 }

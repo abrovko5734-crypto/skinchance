@@ -1,92 +1,45 @@
-import { useState } from 'react'
-import { money } from '../lib/storage'
-import { Icon } from './ui'
+import type { Currency } from '../services/types'
+import { getCurrencyLabel } from '../services/currency'
 import type { User } from '../lib/auth'
-import { isAdminUser } from '../lib/auth'
+import { loginUrl, logout } from '../lib/auth'
 
-export type Tab = 'home' | 'cases' | 'upgrade' | 'contracts' | 'inventory' | 'profile' | 'admin'
+export type Tab = 'home' | 'shop' | 'lab' | 'profile' | 'admin'
 
-const NAV: { id: Tab; label: string; adminOnly?: boolean }[] = [
-  { id: 'home', label: 'Главная' },
-  { id: 'cases', label: 'Кейсы' },
-  { id: 'upgrade', label: 'Апгрейдер' },
-  { id: 'contracts', label: 'Контракты' },
-  { id: 'inventory', label: 'Инвентарь' },
-  { id: 'profile', label: 'Профиль' },
-  { id: 'admin', label: 'Админ', adminOnly: true },
-]
+interface Props {
+  tab: Tab; setTab: (t: Tab) => void; currency: Currency; setCurrency: (c: Currency) => void
+  user: User | null; isAdmin: boolean; ratesUpdated?: string
+}
 
-export function Navbar({
-  balance,
-  user,
-  onTopUp,
-  sound,
-  onSound,
-  tab,
-  onTab,
-}: {
-  balance: number
-  user: User
-  onTopUp: () => void
-  sound: boolean
-  onSound: () => void
-  tab: Tab
-  onTab: (t: Tab) => void
-}) {
-  const [menu, setMenu] = useState(false)
-  const admin = isAdminUser(user)
-
+export function Navbar({ tab, setTab, currency, setCurrency, user, isAdmin, ratesUpdated }: Props) {
+  const links: { id: Tab; label: string }[] = [
+    { id: 'home', label: 'Главная' }, { id: 'shop', label: 'Каталог' },
+    { id: 'lab', label: 'Skin Lab' }, { id: 'profile', label: 'Кабинет' },
+  ]
+  if (isAdmin) links.push({ id: 'admin', label: 'Админ' })
   return (
     <header className="nav">
-      <a
-        className="logo"
-        href="/"
-        aria-label="SkinChance"
-        onClick={(e) => {
-          e.preventDefault()
-          onTab('home')
-        }}
-      >
-        <img src="/logo.png" alt="SkinChance" />
-      </a>
-      <nav aria-label="Разделы">
-        {NAV.filter((n) => !n.adminOnly || admin).map((n) => (
-          <button
-            key={n.id}
-            className={tab === n.id ? 'active' : 'nav-off'}
-            aria-current={tab === n.id ? 'page' : undefined}
-            onClick={() => onTab(n.id)}
-          >
-            {n.label}
-          </button>
-        ))}
-      </nav>
-      <div className="nav-right">
-        <button className="icon-btn" onClick={onSound} aria-pressed={sound} aria-label="Звук">
-          <Icon n={sound ? 'vol' : 'mute'} />
-        </button>
-        <div className="balance" title="Баланс DP">
-          <img src="/dp.png" alt="" className="dp-icon" width={18} height={18} />
-          <span>{money(balance)}</span>
-          <button onClick={onTopUp} aria-label="Пополнить" title="Пополнить">
-            <Icon n="plus" s={14} />
-          </button>
+      <div className="nav-inner">
+        <div className="nav-logo" onClick={() => setTab('home')}>
+          <img src="/logo.png" alt="SkinChance" /><span>SkinChance</span>
         </div>
-        <div className="profile">
-          <button className="avatar" onClick={() => setMenu((m) => !m)} aria-label="Профиль">
-            {user.avatar ? <img src={user.avatar} alt="" /> : <Icon n="user" s={16} />}
-          </button>
-          {menu && (
-            <div className="menu" onMouseLeave={() => setMenu(false)}>
-              <div className="menu-user">
-                {user.name}
-                <small>Steam {user.id}</small>
-              </div>
-              <button onClick={() => { onTab('profile'); setMenu(false) }}>Профиль</button>
-              <button onClick={() => { onTab('inventory'); setMenu(false) }}>Инвентарь</button>
-              {admin && <button onClick={() => { onTab('admin'); setMenu(false) }}>Админ</button>}
-              <button onClick={() => { location.href = '/api/auth?a=logout' }}>Выйти</button>
-            </div>
+        <nav className="nav-links">
+          {links.map((l) => (
+            <button key={l.id} className={`nav-link ${tab === l.id ? 'active' : ''}`} onClick={() => setTab(l.id)}>{l.label}</button>
+          ))}
+        </nav>
+        <div className="nav-actions">
+          <select className="currency-select" value={currency} onChange={(e) => setCurrency(e.target.value as Currency)} title={ratesUpdated ? `Курс: ${ratesUpdated}` : undefined}>
+            <option value="UAH">{getCurrencyLabel('UAH')}</option>
+            <option value="RUB">{getCurrencyLabel('RUB')}</option>
+            <option value="USD">{getCurrencyLabel('USD')}</option>
+          </select>
+          {user ? (
+            <>
+              <button className="btn btn-ghost btn-sm" onClick={() => setTab('profile')}>{user.name}</button>
+              <button className="btn btn-ghost btn-sm" onClick={async () => { await logout(); location.reload() }}>Выйти</button>
+            </>
+          ) : (
+            <a className="btn btn-primary btn-sm" href={loginUrl()}>Войти через Steam</a>
           )}
         </div>
       </div>

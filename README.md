@@ -1,64 +1,54 @@
-# SkinChance — Premium CS2 Case Hub
+# SkinChance Premium v2 — Factory New CS2 Skins
 
-React + Vite + TypeScript. Тёмная премиальная тема, кейсы с горизонтальной рулеткой, апгрейдер с Clover ×2, контракты, инвентарь, Steam OpenID-вход и серверный баланс DP (Redis/Upstash).
+Полностью переработанный премиальный магазин FN-скинов.
 
-## Local development
+## Что сделано
+
+- **Premium UI**: тёмная тема, glassmorphism, градиенты, Framer Motion
+- **Валюты UAH / RUB / USD** с live-курсами (open.er-api.com) + кеш + fallback
+- **Каталог только Factory New**
+- **Skin Lab** вместо Clover (уровни, XP, daily, достижения)
+- **Промокод Start2027** (скин ≈ 45 UAH)
+- **n8n + Google Sheets** через `/api/sync` и workflow JSON
+- **Личный кабинет** и **админ-панель**
+- Steam OpenID auth сохранён
+
+## Запуск
 
 ```bash
 npm install
 npm run dev
-```
-
-## Production build
-
-```bash
+# production
 npm run build
-npm run preview
 ```
 
-## Deploy to Vercel
+## Vercel env
 
-1. Extract the ZIP on your computer. **Do not upload the ZIP file itself** as the project source.
-2. In Vercel choose **Add New → Project** and import the GitHub repository containing the extracted project, or use the Vercel CLI from the extracted `skinchance-main` folder.
-3. Set the project Root Directory to `skinchance-main` only if you uploaded the parent folder. If you uploaded the contents of `skinchance-main` to the repository root, leave Root Directory as `./`.
-4. Framework preset: Vite. Build command: `npm run build`. Output directory: `dist`.
-5. Add the environment variables below, then redeploy.
+| Variable | Описание |
+|----------|----------|
+| `SESSION_SECRET` | ≥32 random bytes |
+| `UPSTASH_REDIS_REST_URL` | Upstash Redis |
+| `UPSTASH_REDIS_REST_TOKEN` | Upstash token |
+| `N8N_WEBHOOK_URL` | Production webhook URL n8n |
+| `N8N_WEBHOOK_SECRET` | Same as in n8n Code node |
+| `VITE_ADMIN_STEAM_IDS` | SteamID64 admins |
+| `ADMIN_STEAM_IDS` | Server-side same |
 
-### Required Vercel environment variables
+## n8n + Google Sheets
 
-- `SESSION_SECRET` — long random secret (at least 32 random bytes).
-- `UPSTASH_REDIS_REST_URL` — Upstash Redis REST URL.
-- `UPSTASH_REDIS_REST_TOKEN` — Upstash Redis REST token.
+1. Import `skinchance-n8n-google-sheets.json`
+2. Set `EXPECTED_SECRET` in Code node
+3. Set Google Spreadsheet ID
+4. Create sheets: Users, Orders, Transactions, PromoCodes, PromoRedemptions, Skins, Analytics
+5. Activate workflow, copy webhook URL → Vercel env
 
-Optional:
+## Промо Start2027
 
-- `VITE_ADMIN_STEAM_IDS` — comma-separated SteamID64 values for the admin UI. The API also checks `ADMIN_STEAM_IDS`; set that server-side too for authorization.
-- `VITE_CATALOG_URL` — optional override for the skin catalog JSON (default: ByMykel CSGO-API on GitHub).
-- `VITE_PRICES_URL` — optional URL returning `{ "<item name>": <usd price> }` for bulk price seeding.
+Награда — один доступный FN-скин стоимостью около 45 UAH (пересчёт по курсу).  
+Повторная активация одним пользователем блокируется.  
+Полное управление лимитами — через лист PromoCodes в Sheets.
 
-Steam login and the server balance require `SESSION_SECRET` + Redis. Without them, login/balance endpoints intentionally return a configuration error. Never commit real `.env` files or API tokens to GitHub.
+## Платежи
 
-## Game mechanics
-
-- **Cases** — 19 cases in 5 categories (Начальные / Популярные / Премиальные / Дорогие / Эксклюзивные). Opening spends DP via `/api/auth?a=delta`, the winning drop is chosen with `crypto.getRandomValues` **before** the roulette animation starts, and the horizontal roulette (right → left, ~7–8 s ease-out) only visualizes the already-decided result. Each card shows real item name, rarity colour and market image.
-- **Roulette result** — after the strip stops, the win card is highlighted under the center pointer; the item can be claimed (goes to inventory) or sold instantly for DP (market USD price × 83 DP; **1 DP = 0.50 грн**, ≈ 83 DP per $1).
-- **Upgrader** — source item from inventory vs target from catalog; win chance = `source/target` capped at **80 %**, Clover sector doubles the prize and re-rolls the wheel. All rolls use `crypto.getRandomValues`.
-- **Contracts** — 3–10 items → new item priced near the average input.
-- **Inventory / Profile / Admin** — sell items for DP, view stats; admins can credit DP to any SteamID64 and give items (server-side check via `ADMIN_STEAM_IDS`).
-
-## Market prices
-
-`/api/prices` proxies Steam Community Market `priceoverview` (appid 730) server-side with a 2-minute cache and low concurrency — Steam's endpoint is undocumented and rate-limited. When live quotes are unavailable, `src/services/priceTable.ts` provides curated USD estimates for every case-drop item (source `table`); the UI converts USD → DP at 83 DP/$ and shows "—" only when neither source has a price. Case prices are computed from drop contents (≥ 1.18× average drop value, never below the configured price). Case drop odds and catalogue data are game configuration, not live Steam data.
-
-## Security notes
-
-- Balance lives in Redis; the browser can only request signed deltas — never set an absolute balance (except admin `credit`, which is server-side admin-gated).
-- Sessions are HMAC-signed HttpOnly cookies (`Secure`, `SameSite=Lax`, 30 days).
-- Steam OpenID is verified server-side (`check_authentication`) with nonce replay protection.
-- Client-side game rolls are deterministic only for animation; spend is validated server-side before the result is shown. For a fully authoritative backend, move `rollCase`/upgrade/contract resolution behind `/api/*` endpoints backed by a real DB.
-
-## Deployment troubleshooting
-
-- The screenshot's `Error · Add files via upload` is the Vercel upload action failing; it does not show a Vite build log. The visible deployment marked **Ready** is a previously completed deployment.
-- For the upload workflow, extract this archive first and upload the **project files/folders**, not the `.zip` archive. Keep `package.json`, `package-lock.json`, `index.html`, `src/`, `public/`, `api/`, `vercel.json`, and `vite.config.ts` at the project root.
-- If Vercel reports a build error after import, open the failed deployment → **Build Logs** and fix the first actual error. Do not use the generic upload error as evidence of a TypeScript/build failure.
+Сейчас demo-подтверждение + событие в n8n.  
+Для боя подключите Fondy/LiqPay/Stripe и вызывайте `emitEvent('order.paid')` только после webhook оплаты.

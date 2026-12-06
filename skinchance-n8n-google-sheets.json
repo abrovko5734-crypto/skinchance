@@ -1,0 +1,130 @@
+{
+  "name": "SkinChance — Google Sheets Sync",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "skinchance-sync",
+        "responseMode": "usingRespondToWebhook",
+        "options": {}
+      },
+      "id": "0f8b8a91-0c61-4c5e-8a0d-1f4c51e2c001",
+      "name": "SkinChance Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -640,
+        0
+      ],
+      "webhookId": "skinchance-sync-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\nconst headers = input.headers || {};\nconst body = input.body && typeof input.body === 'object' ? input.body : input;\n\n// IMPORTANT: replace this value with a long random secret and use the same\n// value in the server-side Vercel variable N8N_WEBHOOK_SECRET.\nconst EXPECTED_SECRET = 'REPLACE_WITH_LONG_RANDOM_SECRET';\nconst supplied = headers['x-skinchance-token'] || headers['X-SkinChance-Token'];\nif (!EXPECTED_SECRET || EXPECTED_SECRET.startsWith('REPLACE_') || supplied !== EXPECTED_SECRET) {\n  throw new Error('Unauthorized: invalid X-SkinChance-Token');\n}\n\nconst event = String(body.event || '').trim().toLowerCase();\nconst data = body.data && typeof body.data === 'object' ? body.data : body;\nconst eventId = String(body.event_id || data.event_id || data.id || '').trim();\nif (!eventId) throw new Error('Missing event_id (use a stable unique ID for every event)');\nconst now = new Date().toISOString();\nconst base = { event_id: eventId, event_type: event, received_at: now };\nlet sheetName;\nlet row;\n\nswitch (event) {\n  case 'user.registered':\n    sheetName = 'Users';\n    row = { ...base, user_id: data.user_id || data.id || '', username: data.username || data.name || '', email: data.email || '', registered_at: data.registered_at || now, purchases_count: data.purchases_count ?? 0, total_spent: data.total_spent ?? 0, account_status: data.account_status || 'active' };\n    break;\n  case 'order.paid':\n    sheetName = 'Orders';\n    row = { ...base, order_id: data.order_id || data.id || eventId, user_id: data.user_id || '', skin_id: data.skin_id || '', skin_name: data.skin_name || '', price: data.price ?? '', currency: data.currency || '', promo_code: data.promo_code || '', payment_status: data.payment_status || 'paid', purchased_at: data.purchased_at || now, transaction_id: data.transaction_id || '' };\n    break;\n  case 'transaction.created':\n  case 'transaction.updated':\n    sheetName = 'Transactions';\n    row = { ...base, transaction_id: data.transaction_id || data.id || eventId, user_id: data.user_id || '', amount: data.amount ?? '', currency: data.currency || '', operation_type: data.operation_type || data.type || '', status: data.status || '', created_at: data.created_at || now };\n    break;\n  case 'promo.created':\n  case 'promo.updated':\n  case 'promo.disabled':\n    sheetName = 'PromoCodes';\n    row = { ...base, code: data.code || '', reward_type: data.reward_type || '', discount_percent: data.discount_percent ?? '', fixed_discount: data.fixed_discount ?? '', reward_amount: data.reward_amount ?? '', reward_currency: data.reward_currency || '', reward_skin_id: data.reward_skin_id || '', reward_skin_price: data.reward_skin_price ?? '', max_activations: data.max_activations ?? '', used_activations: data.used_activations ?? 0, per_user_limit: data.per_user_limit ?? 1, min_order_amount: data.min_order_amount ?? '', starts_at: data.starts_at || '', expires_at: data.expires_at || '', status: data.status || (event === 'promo.disabled' ? 'disabled' : 'active') };\n    break;\n  case 'promo.redeemed':\n    sheetName = 'PromoRedemptions';\n    row = { ...base, code: data.code || '', user_id: data.user_id || '', reward_type: data.reward_type || '', reward_value: data.reward_value ?? '', reward_currency: data.reward_currency || '', redeemed_at: data.redeemed_at || now };\n    break;\n  case 'skin.created':\n  case 'skin.updated':\n  case 'skin.availability_changed':\n    sheetName = 'Skins';\n    row = { ...base, skin_id: data.skin_id || data.id || '', name: data.name || '', category: data.category || '', rarity: data.rarity || '', wear: data.wear || '', base_price: data.base_price ?? '', currency: data.currency || 'USD', image_url: data.image_url || '', availability: data.availability || data.status || '' };\n    break;\n  case 'analytics.daily':\n    sheetName = 'Analytics';\n    row = { ...base, report_date: data.report_date || now.slice(0,10), users_count: data.users_count ?? '', orders_count: data.orders_count ?? '', revenue_total: data.revenue_total ?? '', revenue_uah: data.revenue_uah ?? '', revenue_rub: data.revenue_rub ?? '', revenue_usd: data.revenue_usd ?? '', promo_redemptions: data.promo_redemptions ?? '', average_order_value: data.average_order_value ?? '', top_skins: JSON.stringify(data.top_skins || []) };\n    break;\n  default:\n    throw new Error('Unsupported event: ' + event);\n}\nreturn [{ json: { sheetName, ...row } }];"
+      },
+      "id": "0f8b8a91-0c61-4c5e-8a0d-1f4c51e2c002",
+      "name": "Validate & Route Event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -360,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_GOOGLE_SPREADSHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "={{ $json.sheetName }}",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {}
+      },
+      "id": "0f8b8a91-0c61-4c5e-8a0d-1f4c51e2c003",
+      "name": "Append row to Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        -80,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: true, event_id: $('Validate & Route Event').item.json.event_id, sheet: $('Validate & Route Event').item.json.sheetName } }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "0f8b8a91-0c61-4c5e-8a0d-1f4c51e2c004",
+      "name": "Webhook Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        200,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "SkinChance Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate & Route Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate & Route Event": {
+      "main": [
+        [
+          {
+            "node": "Append row to Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append row to Google Sheets": {
+      "main": [
+        [
+          {
+            "node": "Webhook Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "versionId": "0f8b8a91-0c61-4c5e-8a0d-1f4c51e2c099",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

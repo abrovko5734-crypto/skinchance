@@ -1,107 +1,80 @@
-import type { Category, Item, Wear } from './types'
+import type { Category, Item } from './types'
 import { resolveSkinImage } from './skinImages'
 
-const W: Record<string, Wear> = {
-  FN: 'Factory New',
-  MW: 'Minimal Wear',
-  FT: 'Field-Tested',
-  WW: 'Well-Worn',
-  BS: 'Battle-Scarred',
+export function makeId(weapon: string, skin: string, st = false) {
+  return `${st ? 'ST-' : ''}${weapon}|${skin}|FN`.toLowerCase().replace(/\s+/g, '-')
 }
-
-export function makeId(weapon: string, skin: string, wearKey: string, st = false) {
-  return `${st ? 'ST-' : ''}${weapon}|${skin}|${wearKey}`.toLowerCase().replace(/\s+/g, '-')
-}
-
-export function makeName(weapon: string, skin: string, wear: Wear, st: boolean, isKnife: boolean) {
+export function makeName(weapon: string, skin: string, st: boolean, isKnife: boolean) {
   const prefix = st ? 'StatTrak™ ' : ''
-  const w = wear ? ` (${wear})` : ''
-  return isKnife ? `${prefix}★ ${weapon} | ${skin}${w}` : `${prefix}${weapon} | ${skin}${w}`
+  return isKnife ? `${prefix}★ ${weapon} | ${skin} (Factory New)` : `${prefix}${weapon} | ${skin} (Factory New)`
 }
 
-// [оружие, скин, износ, редкость, категория, коллекция, цена DP, stattrak?]
-type Row = [string, string, string, string, Category, string, number, boolean?]
-
+type Row = [string, string, string, Category, string, number, boolean?]
 const ROWS: Row[] = [
-  // Дешёвые
-  ['P250', 'Sand Dune', 'FT', 'Consumer Grade', 'weapon', '', 3],
-  ['Glock-18', 'Water Elemental', 'FT', 'Restricted', 'weapon', '', 85],
-  ['P2000', 'Fire Elemental', 'FT', 'Classified', 'weapon', '', 160],
-  ['Tec-9', 'Fuel Injector', 'FT', 'Classified', 'weapon', '', 65],
-  ['P90', 'Asiimov', 'FT', 'Classified', 'weapon', '', 135],
-  ['USP-S', 'Kill Confirmed', 'FT', 'Covert', 'weapon', '', 420],
-  ['Desert Eagle', 'Blaze', 'FN', 'Restricted', 'weapon', '', 9800],
-  ['Desert Eagle', 'Printstream', 'FT', 'Covert', 'weapon', '', 890],
-  ['AK-47', 'Redline', 'FT', 'Classified', 'weapon', 'The Phoenix Collection', 480],
-  ['AK-47', 'Redline', 'MW', 'Classified', 'weapon', 'The Phoenix Collection', 820],
-  ['AK-47', 'Redline', 'FT', 'Classified', 'weapon', 'The Phoenix Collection', 1450, true],
-  ['AK-47', 'Fire Serpent', 'FT', 'Covert', 'weapon', '', 18500],
-  ['AK-47', 'Vulcan', 'FT', 'Covert', 'weapon', '', 3200],
-  ['AK-47', 'Asiimov', 'FT', 'Covert', 'weapon', '', 2100],
-  ['AK-47', 'Bloodsport', 'FT', 'Covert', 'weapon', '', 1650],
-  ['M4A1-S', 'Hyper Beast', 'FT', 'Covert', 'weapon', '', 820],
-  ['M4A1-S', 'Printstream', 'FT', 'Covert', 'weapon', '', 2800],
-  ['M4A1-S', 'Player Two', 'FT', 'Classified', 'weapon', '', 390],
-  ['M4A4', 'Asiimov', 'FT', 'Covert', 'weapon', '', 1150],
-  ['M4A4', 'Howl', 'FT', 'Contraband', 'weapon', 'The Huntsman Collection', 92000],
-  ['M4A4', 'Temukau', 'FT', 'Covert', 'weapon', '', 980],
-  ['AWP', 'Asiimov', 'FT', 'Covert', 'weapon', 'The Phoenix Collection', 1580],
-  ['AWP', 'Hyper Beast', 'FT', 'Covert', 'weapon', '', 1250],
-  ['AWP', 'Dragon Lore', 'FT', 'Covert', 'weapon', 'The Cobblestone Collection', 245000],
-  ['AWP', 'Containment Breach', 'FT', 'Covert', 'weapon', '', 4200],
-  ['AWP', 'Neo-Noir', 'FT', 'Covert', 'weapon', '', 1850],
-  ['AWP', 'Wildfire', 'FT', 'Covert', 'weapon', '', 3100],
-  ['FAMAS', 'Mecha Industries', 'FT', 'Classified', 'weapon', '', 210],
-  ['Galil AR', 'Cerberus', 'FT', 'Restricted', 'weapon', '', 95],
-  ['SSG 08', 'Bloodshot', 'FT', 'Classified', 'weapon', '', 340],
-  ['MAC-10', 'Neon Rider', 'FT', 'Covert', 'weapon', '', 280],
-  ['MP9', 'Hydra', 'FT', 'Classified', 'weapon', '', 190],
-  ['UMP-45', 'Primal Saber', 'FT', 'Classified', 'weapon', '', 160],
-  ['Nova', 'Hyper Beast', 'FT', 'Classified', 'weapon', '', 120],
-  ['XM1014', 'Tranquility', 'FT', 'Classified', 'weapon', '', 280],
-  ['MAG-7', 'Justice', 'FT', 'Classified', 'weapon', '', 95],
-  ['Sawed-Off', 'The Kraken', 'FT', 'Covert', 'weapon', '', 180],
-  ['CZ75-Auto', 'Victoria', 'FT', 'Covert', 'weapon', '', 420],
-  ['Five-SeveN', 'Fairy Tale', 'FT', 'Classified', 'weapon', '', 210],
-  ['Dual Berettas', 'Melondrama', 'FT', 'Classified', 'weapon', '', 95],
-  // Knives
-  ['Flip Knife', 'Doppler', 'FN', 'Extraordinary', 'knife', '', 5400],
-  ['Bayonet', 'Doppler', 'FN', 'Extraordinary', 'knife', '', 8200],
-  ['M9 Bayonet', 'Doppler', 'FN', 'Extraordinary', 'knife', '', 15500],
-  ['Karambit', 'Doppler', 'FN', 'Extraordinary', 'knife', '', 19500],
-  ['Karambit', 'Fade', 'FN', 'Extraordinary', 'knife', '', 38500],
-  ['Butterfly Knife', 'Fade', 'FN', 'Extraordinary', 'knife', '', 48500],
-  ['Butterfly Knife', 'Doppler', 'FN', 'Extraordinary', 'knife', '', 42000],
-  ['Talon Knife', 'Doppler', 'FN', 'Extraordinary', 'knife', '', 12500],
-  ['Skeleton Knife', 'Fade', 'FN', 'Extraordinary', 'knife', '', 28500],
-  ['Nomad Knife', 'Doppler', 'FN', 'Extraordinary', 'knife', '', 9800],
-  ['Classic Knife', 'Fade', 'FN', 'Extraordinary', 'knife', '', 11200],
-  ['Paracord Knife', 'Marble Fade', 'FN', 'Extraordinary', 'knife', '', 8900],
-  // Gloves
-  ['Driver Gloves', 'King Snake', 'FT', 'Extraordinary', 'gloves', '', 18500],
-  ['Sport Gloves', "Pandora's Box", 'FT', 'Extraordinary', 'gloves', '', 36500],
-  ['Specialist Gloves', 'Fade', 'FT', 'Extraordinary', 'gloves', '', 34500],
-  ['Hand Wraps', 'Cobalt Skulls', 'FT', 'Extraordinary', 'gloves', '', 9800],
-  ['Moto Gloves', 'Spearmint', 'FT', 'Extraordinary', 'gloves', '', 42000],
-  ['Bloodhound Gloves', 'Charred', 'FT', 'Extraordinary', 'gloves', '', 12500],
+  ['P250', 'Sand Dune', 'Consumer Grade', 'weapon', '', 0.15],
+  ['Glock-18', 'Water Elemental', 'Restricted', 'weapon', '', 12],
+  ['P2000', 'Fire Elemental', 'Classified', 'weapon', '', 28],
+  ['Tec-9', 'Fuel Injector', 'Classified', 'weapon', '', 18],
+  ['P90', 'Asiimov', 'Classified', 'weapon', '', 35],
+  ['USP-S', 'Kill Confirmed', 'Covert', 'weapon', '', 95],
+  ['Desert Eagle', 'Blaze', 'Restricted', 'weapon', '', 420],
+  ['Desert Eagle', 'Printstream', 'Covert', 'weapon', '', 85],
+  ['AK-47', 'Redline', 'Classified', 'weapon', 'The Phoenix Collection', 55],
+  ['AK-47', 'Vulcan', 'Covert', 'weapon', '', 180],
+  ['AK-47', 'Asiimov', 'Covert', 'weapon', '', 95],
+  ['AK-47', 'Bloodsport', 'Covert', 'weapon', '', 75],
+  ['AK-47', 'Fire Serpent', 'Covert', 'weapon', '', 980],
+  ['M4A1-S', 'Hyper Beast', 'Covert', 'weapon', '', 45],
+  ['M4A1-S', 'Printstream', 'Covert', 'weapon', '', 140],
+  ['M4A1-S', 'Player Two', 'Classified', 'weapon', '', 22],
+  ['M4A4', 'Asiimov', 'Covert', 'weapon', '', 65],
+  ['M4A4', 'Temukau', 'Covert', 'weapon', '', 48],
+  ['AWP', 'Asiimov', 'Covert', 'weapon', 'The Phoenix Collection', 85],
+  ['AWP', 'Hyper Beast', 'Covert', 'weapon', '', 70],
+  ['AWP', 'Neo-Noir', 'Covert', 'weapon', '', 55],
+  ['AWP', 'Containment Breach', 'Covert', 'weapon', '', 120],
+  ['Bayonet', 'Doppler', 'Covert', 'knife', '', 450],
+  ['Karambit', 'Fade', 'Covert', 'knife', '', 980],
+  ['M9 Bayonet', 'Marble Fade', 'Covert', 'knife', '', 720],
+  ['Butterfly Knife', 'Slaughter', 'Covert', 'knife', '', 890],
+  ['Talon Knife', 'Tiger Tooth', 'Covert', 'knife', '', 380],
+  ['Sport Gloves', "Pandora's Box", 'Extraordinary', 'gloves', '', 1200],
+  ['Specialist Gloves', 'Crimson Kimono', 'Extraordinary', 'gloves', '', 650],
+  ['USP-S', 'Printstream', 'Covert', 'weapon', '', 110],
+  ['Glock-18', 'Fade', 'Restricted', 'weapon', '', 280],
+  ['AK-47', 'Neon Revolution', 'Covert', 'weapon', '', 28],
+  ['M4A1-S', 'Decimator', 'Classified', 'weapon', '', 18],
+  ['AWP', 'Electric Hive', 'Classified', 'weapon', '', 35],
+  ['Desert Eagle', 'Code Red', 'Covert', 'weapon', '', 42],
+  ['FAMAS', 'Mecha Industries', 'Classified', 'weapon', '', 12],
+  ['Galil AR', 'Chatterbox', 'Covert', 'weapon', '', 22],
+  ['SSG 08', 'Blood in the Water', 'Classified', 'weapon', '', 45],
+  ['MP9', 'Starlight Protector', 'Classified', 'weapon', '', 8],
+  ['MAC-10', 'Neon Rider', 'Classified', 'weapon', '', 6],
+  ['UMP-45', 'Primal Saber', 'Classified', 'weapon', '', 9],
+  ['P90', 'Emerald Dragon', 'Classified', 'weapon', '', 25],
+  ['Five-SeveN', 'Monkey Business', 'Classified', 'weapon', '', 14],
+  ['CZ75-Auto', 'Victoria', 'Covert', 'weapon', '', 18],
+  ['R8 Revolver', 'Fade', 'Covert', 'weapon', '', 95],
+  ['AK-47', 'Gold Arabesque', 'Covert', 'weapon', '', 2200],
+  ['AWP', 'Dragon Lore', 'Covert', 'weapon', 'The Cobblestone Collection', 8500],
+  ['M4A4', 'Howl', 'Contraband', 'weapon', 'The Huntsman Collection', 4200],
+  ['Karambit', 'Doppler', 'Covert', 'knife', '', 650],
+  ['Butterfly Knife', 'Fade', 'Covert', 'knife', '', 1100],
 ]
 
 export const sampleProvider = {
-  async load() {
-    return ROWS.map(([weapon, skin, w, rarity, category, collection, price, st = false]): Item => ({
-      id: makeId(weapon, skin, w, st),
-      weapon,
-      skin,
-      category,
-      rarity,
-      wear: W[w],
-      stattrak: st,
-      souvenir: false,
-      collection,
-      name: makeName(weapon, skin, W[w], st, category === 'knife'),
-      image: resolveSkinImage({ weapon, skin, wear: W[w], stattrak: st, category }),
-      price: null,
-      priceSource: null,
-    }))
+  async load(): Promise<Item[]> {
+    return ROWS.map(([weapon, skin, rarity, category, collection, baseUsd, st = false]) => {
+      const isKnife = category === 'knife'
+      const id = makeId(weapon, skin, st)
+      const name = makeName(weapon, skin, st, isKnife)
+      const image = resolveSkinImage({ weapon, skin, wear: 'Factory New', stattrak: st, category })
+      return {
+        id, name, weapon, skin, category, rarity,
+        wear: 'Factory New' as const, stattrak: st, souvenir: false, collection,
+        image, basePriceUsd: baseUsd, priceSource: 'table' as const, available: true,
+      }
+    })
   },
 }
