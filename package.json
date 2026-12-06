@@ -1,15 +1,18 @@
 {
   "name": "skinchance",
   "private": true,
-  "version": "2.0.0",
+  "version": "2.0.1",
   "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview"
   },
   "dependencies": {
-    "framer-motion": "^11.11.17",
+    "framer-motion": "11.11.17",
     "react": "18.3.1",
     "react-dom": "18.3.1"
   },
