@@ -1,12 +1,12 @@
 import type { Category, Item } from './types'
 import { resolveSkinImage } from './skinImages'
 
-export function makeId(weapon: string, skin: string, st = false) {
-  return `${st ? 'ST-' : ''}${weapon}|${skin}|FN`.toLowerCase().replace(/\s+/g, '-')
+export function makeId(weapon: string, skin: string, st = false, wear = 'FN') {
+  return `${st ? 'ST-' : ''}${weapon}|${skin}|${wear}`.toLowerCase().replace(/\s+/g, '-')
 }
-export function makeName(weapon: string, skin: string, st: boolean, isKnife: boolean) {
+export function makeName(weapon: string, skin: string, st: boolean, isKnife: boolean, wear = 'Factory New') {
   const prefix = st ? 'StatTrak™ ' : ''
-  return isKnife ? `${prefix}★ ${weapon} | ${skin} (Factory New)` : `${prefix}${weapon} | ${skin} (Factory New)`
+  return isKnife ? `${prefix}★ ${weapon} | ${skin} (${wear})` : `${prefix}${weapon} | ${skin} (${wear})`
 }
 
 type Row = [string, string, string, Category, string, number, boolean?]

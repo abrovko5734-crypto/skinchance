@@ -114,7 +114,7 @@ export function CasesPage({ balance, onSpend, onAddItem, onSell, onWin, onToast,
       caseName: roulette?.c.name ?? '',
       itemName: item.name,
       image: item.image,
-      price: item.price,
+      price: item.price ?? null,
       at: Date.now(),
     })
     sound.play(roulette?.jackpot ? 'win' : 'select')

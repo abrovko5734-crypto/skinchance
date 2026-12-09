@@ -9,6 +9,7 @@ import { sound } from '../lib/sound'
 export interface WheelHandle {
   spin(roll: number, oddsOverride?: Odds): Promise<void>
   reset(): void
+  skip(): void
 }
 
 interface Props {
@@ -24,6 +25,8 @@ export const UpgradeWheel = forwardRef<WheelHandle, Props>(({ odds, landed, spin
   const angle = useRef(0)
   const oddsRef = useRef(odds)
   const spinningRef = useRef(spinning)
+  const skipRef = useRef(false)
+  const finishRef = useRef<(() => void) | null>(null)
   oddsRef.current = odds
   spinningRef.current = spinning
 
@@ -40,11 +43,17 @@ export const UpgradeWheel = forwardRef<WheelHandle, Props>(({ odds, landed, spin
 
   useImperativeHandle(ref, () => ({
     reset() {
+      skipRef.current = false
+      finishRef.current = null
       if (needle.current) {
         needle.current.style.transition = 'none'
         needle.current.style.transform = 'rotate(0deg)'
         angle.current = 0
       }
+    },
+    skip() {
+      skipRef.current = true
+      finishRef.current?.()
     },
     spin(roll: number, oddsOverride?: Odds) {
       return new Promise<void>((resolve) => {
@@ -63,6 +72,7 @@ export const UpgradeWheel = forwardRef<WheelHandle, Props>(({ odds, landed, spin
         // точка остановки внутри сектора (чуть со смещением)
         const target = a0 + span * 0.4 + ((roll * 17) % 100) / 100 * span * 0.25
 
+        skipRef.current = false
         const from = angle.current
         // 6–8 оборотов по часовой + до target
         const turns = 7 + Math.floor((roll % 10) / 3)
@@ -75,8 +85,17 @@ export const UpgradeWheel = forwardRef<WheelHandle, Props>(({ odds, landed, spin
         const ease = (t: number) => 1 - Math.pow(1 - t, 3.4)
         let lastTick = Math.floor(from / 8)
 
+        const done = () => {
+          angle.current = to
+          el.style.transition = 'transform .25s ease-out'
+          el.style.transform = `rotate(${to}deg)`
+          finishRef.current = null
+          resolve()
+        }
+        finishRef.current = done
+
         const frame = (now: number) => {
-          const t = Math.min(1, (now - t0) / dur)
+          const t = skipRef.current ? 1 : Math.min(1, (now - t0) / dur)
           const v = from + (to - from) * ease(t)
           el.style.transform = `rotate(${v}deg)`
           const k = Math.floor(v / 8)
@@ -84,11 +103,8 @@ export const UpgradeWheel = forwardRef<WheelHandle, Props>(({ odds, landed, spin
             lastTick = k
             if (t < 0.95) sound.play('tick')
           }
-          if (t < 1) requestAnimationFrame(frame)
-          else {
-            angle.current = to
-            resolve()
-          }
+          if (t < 1 && !skipRef.current) requestAnimationFrame(frame)
+          else done()
         }
         requestAnimationFrame(frame)
       })

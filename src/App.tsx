@@ -1,15 +1,20 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Navbar, type Tab } from './components/Navbar'
 import { HomePage } from './components/HomePage'
-import { ShopPage } from './components/ShopPage'
 import { SkinLabPage } from './components/SkinLabPage'
 import { ProfilePage } from './components/ProfilePage'
 import { AdminPanel } from './components/AdminPanel'
+import { CasesPage, type CaseWin } from './components/CasesPage'
+import { ContractsPage } from './components/ContractsPage'
+import { InventoryPage } from './components/InventoryPage'
+import { UpgradesPage } from './components/UpgradesPage'
+import { TopUpModal } from './components/TopUpModal'
 import { fetchMe, emitEvent, isAdminUser, type AuthState, type User } from './lib/auth'
-import { load, save, loadCurrency, saveCurrency } from './lib/storage'
-import { fetchRates, convertUsd, formatMoney } from './services/currency'
+import { load, save, money, usdToDp, setUsdRate } from './lib/storage'
+import { fetchRates } from './services/currency'
 import { catalog } from './services/itemCatalog'
-import type { Currency, Item, LabProgress, Order, Rates } from './services/types'
+import { usdOf, withPrice } from './services/pricing'
+import type { Entry, Item, LabProgress, Order, Rates } from './services/types'
 import { LAB_LEVELS } from './services/types'
 
 const uid = () => Math.random().toString(36).slice(2, 10)
@@ -24,33 +29,43 @@ function calcLab(xp: number, prev: LabProgress): LabProgress {
 
 export default function App() {
   const [auth, setAuth] = useState<AuthState>({ status: 'loading' })
-  const [tab, setTab] = useState<Tab>('home')
-  const [currency, setCurrencyState] = useState<Currency>('UAH')
+  const [tab, setTab] = useState<Tab>('upgrades')
   const [rates, setRates] = useState<Rates>({ UAH: 41.5, RUB: 97, USD: 1, updatedAt: new Date().toISOString(), source: 'init' })
   const [orders, setOrders] = useState<Order[]>([])
   const [lab, setLab] = useState<LabProgress>(EMPTY_LAB)
   const [promoHistory, setPromoHistory] = useState<{ code: string; at: string }[]>([])
   const [toasts, setToasts] = useState<{ id: string; m: string }[]>([])
   const [promoInput, setPromoInput] = useState('')
-  const [checkoutItem, setCheckoutItem] = useState<Item | null>(null)
+
+  // ===== Игровая экономика: баланс DP + инвентарь =====
+  const [serverBal, setServerBal] = useState<number | null>(null)
+  const [guestBal, setGuestBal] = useState<number>(() => load('bal.guest', 0))
+  const [inventory, setInventory] = useState<Entry[]>([])
+  const [topUp, setTopUp] = useState(false)
 
   const toast = useCallback((m: string) => {
     const id = uid(); setToasts((t) => [...t, { id, m }]); setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 3500)
   }, [])
-  const setCurrency = (c: Currency) => { setCurrencyState(c); saveCurrency(c) }
-
-  useEffect(() => { fetchMe().then(setAuth); setCurrencyState(loadCurrency()); fetchRates().then(setRates); catalog.load() }, [])
+  useEffect(() => {
+    fetchMe().then((s) => { setAuth(s); if (s.status === 'in') setServerBal(s.balance ?? 0) })
+    fetchRates().then((r) => { setRates(r); setUsdRate(r.UAH) })
+    catalog.load()
+  }, [])
   const userKey = auth.status === 'in' ? auth.user.id : 'guest'
   useEffect(() => {
     if (auth.status !== 'in') return
     setOrders(load(`orders.${userKey}`, [])); setLab(load(`lab.${userKey}`, EMPTY_LAB)); setPromoHistory(load(`promo.${userKey}`, []))
   }, [auth, userKey])
+  useEffect(() => { setInventory(load(`inv.${userKey}`, [])) }, [userKey, auth.status])
+  useEffect(() => { save(`inv.${userKey}`, inventory) }, [inventory, userKey, auth.status])
   useEffect(() => { if (auth.status === 'in') save(`orders.${userKey}`, orders) }, [orders, userKey, auth])
   useEffect(() => { if (auth.status === 'in') save(`lab.${userKey}`, lab) }, [lab, userKey, auth])
   useEffect(() => { if (auth.status === 'in') save(`promo.${userKey}`, promoHistory) }, [promoHistory, userKey, auth])
+  useEffect(() => { if (auth.status === 'in' && serverBal != null) save(`bal.${userKey}`, serverBal) }, [serverBal, userKey, auth.status])
 
   const user: User | null = auth.status === 'in' ? auth.user : null
   const isAdmin = isAdminUser(user)
+  const balance = auth.status === 'in' ? (serverBal ?? 0) : guestBal
 
   const addXp = useCallback((amount: number) => {
     setLab((prev) => {
@@ -76,23 +91,64 @@ export default function App() {
     })
   }
 
-  const handleBuy = (item: Item) => {
-    if (auth.status !== 'in') { toast('Войдите через Steam, чтобы купить'); return }
-    setCheckoutItem(item)
-  }
-
-  const confirmPurchase = async () => {
-    if (!checkoutItem || auth.status !== 'in') return
-    const price = convertUsd(checkoutItem.basePriceUsd ?? 0, currency, rates)
-    const orderId = `ord_${Date.now()}_${uid()}`
-    const order: Order = {
-      order_id: orderId, user_id: auth.user.id, skin_id: checkoutItem.id, skin_name: checkoutItem.name,
-      price, currency, payment_status: 'paid', purchased_at: new Date().toISOString(), transaction_id: `tx_${uid()}`,
+  /** Изменение баланса DP: сервер (Redis) для залогиненных, localStorage для гостей. */
+  const changeBalance = useCallback(async (amount: number): Promise<boolean> => {
+    if (!Number.isFinite(amount) || amount === 0) return true
+    if (auth.status === 'in') {
+      try {
+        const r = await fetch('/api/auth?a=delta', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({ amount }),
+        })
+        const j = (await r.json().catch(() => ({}))) as { balance?: number }
+        if (typeof j.balance === 'number') { setServerBal(j.balance); return true }
+        return false
+      } catch {
+        return false
+      }
     }
-    setOrders((o) => [order, ...o]); setCheckoutItem(null)
-    toast(`Покупка успешна: ${checkoutItem.name}`); addXp(15)
-    await emitEvent('order.paid', { order_id: order.order_id, user_id: order.user_id, skin_id: order.skin_id, skin_name: order.skin_name, price: order.price, currency: order.currency, payment_status: order.payment_status, purchased_at: order.purchased_at, transaction_id: order.transaction_id }, order.order_id)
-  }
+    if (guestBal + amount < -0.001) return false
+    const next = Math.max(0, Math.round((guestBal + amount) * 100) / 100)
+    setGuestBal(next)
+    save('bal.guest', next)
+    return true
+  }, [auth.status, guestBal])
+
+  // ===== Инвентарь =====
+  const addEntry = useCallback((item: Item): string => {
+    const id = uid()
+    setInventory((inv) => [...inv, { item: withPrice(item), uid: id }])
+    return id
+  }, [])
+  const handleAddItem = useCallback((itemId: string, _price?: number, item?: Item) => {
+    if (item) return addEntry(item)
+    void catalog.byId(itemId).then((it) => it && addEntry(it))
+    return ''
+  }, [addEntry])
+  const removeItems = useCallback((uids: string[]) => {
+    setInventory((inv) => inv.filter((e) => !e.uid || !uids.includes(e.uid)))
+  }, [])
+  const sellOne = useCallback((u: string) => {
+    const e = inventory.find((x) => x.uid === u)
+    if (!e?.uid) return
+    const p = usdOf(e.item)
+    void changeBalance(usdToDp(p ?? 0)).then((ok) => {
+      if (ok) removeItems([u])
+      else toast('Не удалось зачислить DP')
+    })
+  }, [inventory, changeBalance, removeItems, toast])
+  const sellAll = useCallback(() => {
+    const totalUsd = inventory.reduce((s, e) => s + (usdOf(e.item) ?? 0), 0)
+    if (totalUsd <= 0) { toast('Нечего продавать'); return }
+    void changeBalance(usdToDp(totalUsd)).then((ok) => {
+      if (ok) { setInventory([]); toast(`Продано всё за ${money(usdToDp(totalUsd))}`) }
+      else toast('Не удалось зачислить DP')
+    })
+  }, [inventory, changeBalance, toast])
+
+  const handleCaseWin = useCallback((_w: CaseWin) => { addXp(15) }, [addXp])
 
   const redeemPromo = async () => {
     if (auth.status !== 'in') { toast('Войдите, чтобы активировать промокод'); return }
@@ -101,14 +157,15 @@ export default function App() {
     if (code.toLowerCase() === 'start2027') {
       if (promoHistory.some((p) => p.code.toLowerCase() === 'start2027')) { toast('Промокод уже использован'); return }
       const targetUsd = 45 / rates.UAH
-      const entries = await catalog.search({ text: '', category: 'all', weapon: '', rarity: '', min: targetUsd * 0.4, max: targetUsd * 2.2, sort: 'price-asc' })
+      const entries = await catalog.search({ text: '', category: 'all', weapon: '', rarity: '', wear: '', special: 'all', min: targetUsd * 0.4, max: targetUsd * 2.2, sort: 'price-asc' })
       const reward = entries[0]?.item
       if (reward) {
         const order: Order = {
           order_id: `promo_${Date.now()}_${uid()}`, user_id: auth.user.id, skin_id: reward.id, skin_name: reward.name,
-          price: 0, currency, promo_code: 'Start2027', payment_status: 'paid', purchased_at: new Date().toISOString(),
+          price: 0, currency: 'USD', promo_code: 'Start2027', payment_status: 'paid', purchased_at: new Date().toISOString(),
         }
         setOrders((o) => [order, ...o]); setPromoHistory((h) => [...h, { code: 'Start2027', at: new Date().toISOString() }]); setPromoInput('')
+        addEntry(reward)
         toast(`Промокод активирован! Скин: ${reward.name}`); addXp(30)
         await emitEvent('promo.redeemed', { code: 'Start2027', user_id: auth.user.id, reward_type: 'skin', reward_value: reward.basePriceUsd, reward_currency: 'USD', redeemed_at: new Date().toISOString() })
       } else toast('Нет подходящего скина для награды')
@@ -117,13 +174,43 @@ export default function App() {
     toast('Промокод не найден или неактивен')
   }
 
+  const demoTopUp = () => {
+    const next = guestBal + 1000
+    setGuestBal(next)
+    save('bal.guest', next)
+    setTopUp(false)
+    toast('+1 000 DP (демо)')
+  }
+
   if (auth.status === 'loading') return <div className="app-shell" style={{ paddingTop: 80, textAlign: 'center', color: 'var(--text-muted)' }}>Загрузка…</div>
 
   return (
     <div className="app-shell">
-      <Navbar tab={tab} setTab={setTab} currency={currency} setCurrency={setCurrency} user={user} isAdmin={isAdmin} ratesUpdated={rates.updatedAt} />
-      {tab === 'home' && <HomePage onShop={() => setTab('shop')} onLab={() => setTab('lab')} />}
-      {tab === 'shop' && <ShopPage currency={currency} rates={rates} onBuy={handleBuy} />}
+      <Navbar tab={tab} setTab={setTab} user={user} isAdmin={isAdmin} balance={balance} onTopUp={() => setTopUp(true)} />
+      {tab === 'home' && <HomePage onUpgrade={() => setTab('upgrades')} onCases={() => setTab('cases')} />}
+      {tab === 'cases' && <CasesPage balance={balance} onSpend={changeBalance} onAddItem={handleAddItem} onSell={sellOne} onWin={handleCaseWin} onToast={toast} />}
+      {tab === 'upgrades' && (
+        <UpgradesPage
+          inventory={inventory}
+          balance={balance}
+          userKey={userKey}
+          onRemoveItems={removeItems}
+          onAddItems={(items) => items.forEach(addEntry)}
+          onSpend={changeBalance}
+          onToast={toast}
+          onTopUp={() => setTopUp(true)}
+        />
+      )}
+      {tab === 'contracts' && (
+        <ContractsPage
+          inventory={inventory}
+          onRemoveItems={removeItems}
+          onAddItem={(id) => { void catalog.byId(id).then((it) => it && addEntry(it)) }}
+          onContract={() => addXp(25)}
+          onToast={toast}
+        />
+      )}
+      {tab === 'inventory' && <InventoryPage inventory={inventory} onSell={sellOne} onSellAll={sellAll} onToast={toast} />}
       {tab === 'lab' && <SkinLabPage progress={lab} onClaimDaily={claimDaily} onAddXp={addXp} />}
       {tab === 'profile' && user && (
         <div>
@@ -135,26 +222,13 @@ export default function App() {
             </div>
             <p style={{ fontSize: '0.8rem', color: 'var(--text-dim)', marginTop: 8 }}>Попробуйте <code style={{ color: 'var(--accent-2)' }}>Start2027</code></p>
           </div>
-          <ProfilePage user={user} currency={currency} rates={rates} orders={orders} favorites={[]} lab={lab} promoHistory={promoHistory} />
+          <ProfilePage user={user} currency="USD" rates={rates} orders={orders} favorites={[]} lab={lab} promoHistory={promoHistory} />
         </div>
       )}
       {tab === 'profile' && !user && <div className="empty"><h3>Войдите через Steam</h3><p>Чтобы открыть личный кабинет</p></div>}
       {tab === 'admin' && isAdmin && <AdminPanel orders={orders} />}
       {tab === 'admin' && !isAdmin && <div className="empty"><h3>Доступ запрещён</h3></div>}
-      {checkoutItem && (
-        <div className="modal-backdrop" onClick={() => setCheckoutItem(null)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <h2>Подтверждение покупки</h2>
-            <p>{checkoutItem.name}</p>
-            <div style={{ fontSize: '1.35rem', fontWeight: 800, margin: '12px 0 20px' }}>{formatMoney(convertUsd(checkoutItem.basePriceUsd ?? 0, currency, rates), currency)}</div>
-            <p style={{ fontSize: '0.85rem', color: 'var(--text-dim)', marginBottom: 16 }}>Демо-режим: заказ записывается и отправляется в n8n. Подключите платёжный шлюз для боевых платежей.</p>
-            <div style={{ display: 'flex', gap: 10 }}>
-              <button className="btn btn-primary" style={{ flex: 1 }} onClick={confirmPurchase}>Подтвердить</button>
-              <button className="btn btn-ghost" onClick={() => setCheckoutItem(null)}>Отмена</button>
-            </div>
-          </div>
-        </div>
-      )}
+      {topUp && <TopUpModal onClose={() => setTopUp(false)} onDemo={auth.status !== 'in' ? demoTopUp : undefined} />}
       <div className="toasts">{toasts.map((t) => <div key={t.id} className="toast">{t.m}</div>)}</div>
     </div>
   )

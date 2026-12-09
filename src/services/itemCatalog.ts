@@ -1,6 +1,8 @@
 import { EMPTY_QUERY, RARITIES, type Item, type Query, type Category, type Entry } from './types'
 import { sampleProvider } from './sampleCatalog'
 import { resolveSkinImage } from './skinImages'
+import { fetchMarketPrices } from './marketPrices'
+import { usdOf, withPrice } from './pricing'
 
 export const BYMYKEL_SKINS = 'https://raw.githubusercontent.com/ByMykel/CSGO-API/main/public/api/en/skins_not_grouped.json'
 
@@ -10,20 +12,18 @@ export const remoteProvider = (url: string) => ({
     if (!res.ok) throw new Error(`Каталог: HTTP ${res.status}`)
     const raw: any[] = await res.json()
     return raw
-      .filter((r) => {
-        const wear = (r.wear?.name ?? '').toLowerCase()
-        return wear === 'factory new' || wear === 'fn'
-      })
       .map((r): Item => {
         const cat: Category = r.category?.name === 'Knives' ? 'knife' : r.category?.name === 'Gloves' ? 'gloves' : 'weapon'
         const weapon = r.weapon?.name ?? ''
         const skin = r.pattern?.name ?? ''
         const st = !!r.stattrak
-        const image = r.image || resolveSkinImage({ weapon, skin, wear: 'Factory New', stattrak: st, category: cat })
+        const wear = (r.wear?.name ?? 'Factory New') as Item['wear']
+        const image = r.image || resolveSkinImage({ weapon, skin, wear, stattrak: st, category: cat })
+        const name = r.name?.includes('(') ? r.name : `${r.name} (${wear})`
         return {
-          id: String(r.id ?? `${st ? 'st-' : ''}${weapon}|${skin}|FN`),
-          name: r.name?.includes('(Factory New)') ? r.name : `${r.name} (Factory New)`,
-          weapon, skin, category: cat, rarity: r.rarity?.name ?? '', wear: 'Factory New',
+          id: String(r.id ?? `${st ? 'st-' : ''}${weapon}|${skin}|${wear}`),
+          name,
+          weapon, skin, category: cat, rarity: r.rarity?.name ?? '', wear,
           stattrak: st, souvenir: !!r.souvenir, collection: r.collections?.[0]?.name ?? '',
           image, basePriceUsd: null, priceSource: null, available: true,
         }
@@ -49,7 +49,8 @@ class ItemCatalog {
       } catch {
         this.items = await sampleProvider.load()
       }
-      this.items = this.items.filter((i) => i.wear === 'Factory New')
+      // Каждому предмету даём рабочую USD-оценку (market → table → rarity)
+      this.items = this.items.map((i) => withPrice(i))
       this.loaded = true
     })()
     return this.loading
@@ -68,29 +69,56 @@ class ItemCatalog {
     if (q.category !== 'all') list = list.filter((i) => i.category === q.category)
     if (q.weapon) list = list.filter((i) => i.weapon === q.weapon)
     if (q.rarity) list = list.filter((i) => i.rarity === q.rarity)
-    if (q.min != null) list = list.filter((i) => (i.basePriceUsd ?? 0) >= q.min!)
-    if (q.max != null) list = list.filter((i) => (i.basePriceUsd ?? Infinity) <= q.max!)
+    if (q.wear) list = list.filter((i) => i.wear === q.wear)
+    if (q.special === 'stattrak') list = list.filter((i) => i.stattrak)
+    if (q.special === 'souvenir') list = list.filter((i) => i.souvenir)
+    if (q.min != null) list = list.filter((i) => (usdOf(i) ?? 0) >= q.min!)
+    if (q.max != null) list = list.filter((i) => (usdOf(i) ?? Infinity) <= q.max!)
     list = [...list].sort((a, b) => {
       switch (q.sort) {
-        case 'price-asc': return (a.basePriceUsd ?? 0) - (b.basePriceUsd ?? 0)
+        case 'price-asc': return (usdOf(a) ?? 0) - (usdOf(b) ?? 0)
         case 'name': return a.name.localeCompare(b.name)
         case 'rarity': return rank(b.rarity) - rank(a.rarity)
-        case 'popular': return rank(b.rarity) - rank(a.rarity) || (b.basePriceUsd ?? 0) - (a.basePriceUsd ?? 0)
-        default: return (b.basePriceUsd ?? 0) - (a.basePriceUsd ?? 0)
+        case 'popular': return rank(b.rarity) - rank(a.rarity) || (usdOf(b) ?? 0) - (usdOf(a) ?? 0)
+        default: return (usdOf(b) ?? 0) - (usdOf(a) ?? 0)
       }
     })
     return list.map((item) => ({ item }))
   }
 
+  /** Предмет с ценой, ближайшей к maxUsd (в USD). */
   async closest(maxUsd: number, minUsd: number, exclude?: Item): Promise<Item | null> {
     await this.load()
+    const mid = (maxUsd + minUsd) / 2
     const candidates = this.items
-      .filter((i) => i.available && i.id !== exclude?.id && (i.basePriceUsd ?? 0) >= minUsd && (i.basePriceUsd ?? 0) <= maxUsd)
-      .sort((a, b) => Math.abs((a.basePriceUsd ?? 0) - (maxUsd + minUsd) / 2) - Math.abs((b.basePriceUsd ?? 0) - (maxUsd + minUsd) / 2))
-    return candidates[0] ?? null
+      .filter((i) => i.available && i.id !== exclude?.id)
+      .map((i) => ({ i, p: usdOf(i) }))
+      .filter((x): x is { i: Item; p: number } => x.p != null && x.p >= minUsd && x.p <= maxUsd)
+      .sort((a, b) => Math.abs(a.p - mid) - Math.abs(b.p - mid))
+    return candidates[0] ? withPrice(candidates[0].i) : null
   }
 
-  async refreshPrices(_items: Item[]): Promise<void> {}
+  /** Подтягивает живые цены Steam Market для пачки предметов (по 20 имён за запрос). */
+  async refreshPrices(items: Item[]): Promise<void> {
+    const todo = items.filter((i) => i.name)
+    for (let i = 0; i < todo.length; i += 20) {
+      const batch = todo.slice(i, i + 20)
+      const prices = await fetchMarketPrices(batch)
+      for (const it of batch) {
+        const usd = prices[it.name]
+        if (usd != null) {
+          it.price = usd
+          it.basePriceUsd = it.basePriceUsd ?? usd
+          it.priceSource = 'market'
+        }
+      }
+    }
+  }
+
+  async weapons(): Promise<string[]> {
+    await this.load()
+    return this.getWeapons()
+  }
   getWeapons(): string[] {
     const set = new Set(this.items.map((i) => i.weapon))
     return [...set].sort()

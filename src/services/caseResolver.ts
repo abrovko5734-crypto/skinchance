@@ -20,9 +20,8 @@ export async function resolveCase(c: GameCase): Promise<WeightedItem[]> {
   for (const d of c.drops) {
     const found = await catalog.byId(d.itemId)
     if (found) {
-      // Все дропы кейсов — Factory New
-      const it = { ...found, wear: 'Factory New' as const }
-      it.name = makeName(it.weapon, it.skin, it.wear, it.stattrak, it.category === 'knife')
+      const it = { ...found }
+      if (it.wear === 'Factory New') it.name = makeName(it.weapon, it.skin, it.stattrak, it.category === 'knife')
       items.push(it)
     } else {
       items.push(dropToItem(d))

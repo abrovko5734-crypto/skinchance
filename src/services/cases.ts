@@ -36,9 +36,9 @@ export interface GameCase {
   drops: CaseDrop[]
 }
 
-// Все дропы — только Factory New (FN). Параметр wear оставлен для совместимости.
-function d(weapon: string, skin: string, _wear: string, price: number, chance: number, st = false): CaseDrop {
-  return { itemId: makeId(weapon, skin, 'FN', st), chance, price }
+// Все дропы поддерживают любой износ (FN/MW/FT/WW/BS) — передаётся в itemId.
+function d(weapon: string, skin: string, wear: string, price: number, chance: number, st = false): CaseDrop {
+  return { itemId: makeId(weapon, skin, st, wear.toLowerCase()), chance, price }
 }
 
 export const CASES: GameCase[] = [
@@ -490,7 +490,7 @@ export function dropToItem(drop: CaseDrop, rarity?: string): Item {
   const isGloves = /gloves|wraps/i.test(weaponRaw)
   const category = isKnife ? 'knife' : isGloves ? 'gloves' : 'weapon'
   const wname = WEAPON_FIX[weaponRaw] ?? cap(weaponRaw.replace(/-/g, ' '))
-  const name = makeName(wname, skin, wear, st, isKnife)
+  const name = makeName(wname, skin, st, isKnife, wear)
   return {
     id: drop.itemId,
     name,
@@ -503,8 +503,10 @@ export function dropToItem(drop: CaseDrop, rarity?: string): Item {
     souvenir: false,
     collection: '',
     image: resolveSkinImage({ weapon: wname, skin, wear, stattrak: st, category }),
+    basePriceUsd: drop.price,
     price: drop.price,
-    priceSource: null,
+    priceSource: 'table',
+    available: true,
   }
 }
 

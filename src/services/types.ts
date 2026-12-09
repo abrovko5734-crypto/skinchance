@@ -1,5 +1,5 @@
 export type Category = 'weapon' | 'knife' | 'gloves'
-export type Wear = 'Factory New'
+export type Wear = 'Factory New' | 'Minimal Wear' | 'Field-Tested' | 'Well-Worn' | 'Battle-Scarred'
 export type Currency = 'UAH' | 'RUB' | 'USD'
 
 export const RARITIES = ['Consumer Grade','Industrial Grade','Mil-Spec','Restricted','Classified','Covert','Contraband','Extraordinary'] as const
@@ -12,14 +12,15 @@ export interface Item {
   id: string; name: string; weapon: string; skin: string; category: Category; rarity: string
   wear: Wear; stattrak: boolean; souvenir: boolean; collection: string
   image: string | null; basePriceUsd: number | null; priceSource: 'market' | 'table' | 'estimate' | null
-  float?: number; available: boolean
+  price?: number | null; float?: number; available: boolean
 }
 export interface Entry { item: Item; uid?: string; disabledReason?: string }
 export interface Query {
   text: string; category: 'all' | Category; weapon: string; rarity: string
+  wear?: string; special?: 'all' | 'stattrak' | 'souvenir'
   min: number | null; max: number | null; sort: 'price-desc' | 'price-asc' | 'name' | 'rarity' | 'popular' | 'newest'
 }
-export const EMPTY_QUERY: Query = { text: '', category: 'all', weapon: '', rarity: '', min: null, max: null, sort: 'price-desc' }
+export const EMPTY_QUERY: Query = { text: '', category: 'all', weapon: '', rarity: '', wear: '', special: 'all', min: null, max: null, sort: 'price-desc' }
 export interface Rates { UAH: number; RUB: number; USD: number; updatedAt: string; source: string }
 export interface PromoCode {
   code: string; reward_type: 'skin' | 'percent' | 'fixed' | 'balance'

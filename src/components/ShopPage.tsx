@@ -24,7 +24,7 @@ export function ShopPage({ currency, rates, onBuy }: Props) {
 
   return (
     <div>
-      <h2 className="section-title">Каталог Factory New</h2>
+      <h2 className="section-title">Каталог скинов CS2</h2>
       <div className="filters">
         <input placeholder="Поиск по названию…" value={query.text} onChange={(e) => setQuery((q) => ({ ...q, text: e.target.value }))} />
         <select value={query.category} onChange={(e) => setQuery((q) => ({ ...q, category: e.target.value as any }))}>
@@ -60,7 +60,7 @@ export function ShopPage({ currency, rates, onBuy }: Props) {
                     <div className="skin-card-name">{item.name}</div>
                     <div className="skin-card-footer">
                       <span className="skin-card-price">{price != null ? formatMoney(price, currency) : '—'}</span>
-                      <span className="skin-card-wear">FN</span>
+                      <span className="skin-card-wear">{item.wear.split(' ').map((w) => w[0]).join('')}</span>
                     </div>
                   </div>
                 </motion.div>
@@ -74,7 +74,7 @@ export function ShopPage({ currency, rates, onBuy }: Props) {
           <motion.div className="modal-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setSelected(null)}>
             <motion.div className="modal" initial={{ scale: 0.95, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.95, opacity: 0 }} onClick={(e) => e.stopPropagation()}>
               <div style={{ textAlign: 'center', marginBottom: 16 }}>{selected.image && <img src={selected.image} alt={selected.name} style={{ maxHeight: 180, margin: '0 auto', filter: 'drop-shadow(0 12px 24px rgba(0,0,0,0.5))' }} />}</div>
-              <div style={{ color: rarityColor(selected.rarity), fontSize: '0.75rem', fontWeight: 600, marginBottom: 4 }}>{rarityRu(selected.rarity)} · Factory New</div>
+              <div style={{ color: rarityColor(selected.rarity), fontSize: '0.75rem', fontWeight: 600, marginBottom: 4 }}>{rarityRu(selected.rarity)} · {selected.wear}</div>
               <h2>{selected.name}</h2>
               <p>Категория: {selected.category === 'knife' ? 'Нож' : selected.category === 'gloves' ? 'Перчатки' : 'Оружие'}{selected.collection ? ` · ${selected.collection}` : ''}</p>
               <div style={{ fontSize: '1.4rem', fontWeight: 800, margin: '12px 0 20px' }}>

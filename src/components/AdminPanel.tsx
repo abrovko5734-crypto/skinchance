@@ -14,7 +14,7 @@ export function AdminPanel({ orders }: Props) {
       </div>
       <div className="card" style={{ padding: 20, marginBottom: 20 }}>
         <h3 style={{ marginBottom: 10 }}>Промокод Start2027</h3>
-        <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>Награда: скин ≈ 45 UAH. Лимиты и статус — в Google Sheets (PromoCodes).</p>
+        <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>Награда: бесплатный скин. Лимиты и статус — в Google Sheets (PromoCodes).</p>
       </div>
       <div className="card" style={{ padding: 20 }}>
         <h3 style={{ marginBottom: 12 }}>Последние заказы</h3>

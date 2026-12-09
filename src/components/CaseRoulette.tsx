@@ -164,7 +164,6 @@ export function CaseRoulette({ caseName, casePrice, drops, winner, jackpot, onCl
                 <h4>{won.name}</h4>
                 <div className="rr-price">
                   {moneyDpUsd(won.price)}
-                  {won.price != null && <em>1 DP = 0.50 грн</em>}
                 </div>
               </div>
             </div>

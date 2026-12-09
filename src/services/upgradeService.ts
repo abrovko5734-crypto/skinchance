@@ -57,7 +57,7 @@ export const upgradeApi: UpgradeApi = {
       chainLevel = i
       stake = i === 0 ? tPrice * 2 : stake * 2
       tPrice = stake * 2
-      tItem = await catalog.closest(tPrice, 0, tItem)
+      tItem = (await catalog.closest(tPrice * 1.3, tPrice * 0.7, tItem)) ?? tItem
       odds = calcChainOdds(chainLevel, stake, tPrice)
     }
 

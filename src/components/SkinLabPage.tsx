@@ -53,8 +53,8 @@ export function SkinLabPage({ progress, onClaimDaily, onAddXp }: Props) {
       <h2 className="section-title">Уровни лаборатории</h2>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         {LAB_LEVELS.map((l) => (
-          <div key={l.level} className="card" style={{ padding: '14px 18px', display: 'flex', alignItems: 'center', gap: 14, opacity: progress.level >= l.level ? 1 : 0.5, borderColor: progress.level === l.level ? 'rgba(124,92,255,0.4)' : undefined }}>
-            <div style={{ width: 40, height: 40, borderRadius: 12, background: progress.level >= l.level ? 'linear-gradient(135deg, #7c5cff, #00d4aa)' : 'rgba(255,255,255,0.06)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700 }}>{l.level}</div>
+          <div key={l.level} className="card" style={{ padding: '14px 18px', display: 'flex', alignItems: 'center', gap: 14, opacity: progress.level >= l.level ? 1 : 0.5, borderColor: progress.level === l.level ? 'rgba(163,230,53,0.4)' : undefined }}>
+            <div style={{ width: 40, height: 40, borderRadius: 12, background: progress.level >= l.level ? 'linear-gradient(135deg, #a3e635, #4ade80)' : 'rgba(255,255,255,0.06)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700 }}>{l.level}</div>
             <div><div style={{ fontWeight: 600 }}>{l.title}</div><div style={{ fontSize: '0.8rem', color: 'var(--text-dim)' }}>{l.xp} XP</div></div>
           </div>
         ))}

@@ -1,18 +1,19 @@
-import type { Currency } from '../services/types'
-import { getCurrencyLabel } from '../services/currency'
 import type { User } from '../lib/auth'
+import { money } from '../lib/storage'
 import { loginUrl, logout } from '../lib/auth'
 
-export type Tab = 'home' | 'shop' | 'lab' | 'profile' | 'admin'
+export type Tab = 'home' | 'upgrades' | 'cases' | 'contracts' | 'inventory' | 'lab' | 'profile' | 'admin'
 
 interface Props {
-  tab: Tab; setTab: (t: Tab) => void; currency: Currency; setCurrency: (c: Currency) => void
-  user: User | null; isAdmin: boolean; ratesUpdated?: string
+  tab: Tab; setTab: (t: Tab) => void
+  user: User | null; isAdmin: boolean
+  balance?: number; onTopUp?: () => void
 }
 
-export function Navbar({ tab, setTab, currency, setCurrency, user, isAdmin, ratesUpdated }: Props) {
+export function Navbar({ tab, setTab, user, isAdmin, balance = 0, onTopUp }: Props) {
   const links: { id: Tab; label: string }[] = [
-    { id: 'home', label: 'Главная' }, { id: 'shop', label: 'Каталог' },
+    { id: 'upgrades', label: 'Апгрейд' }, { id: 'cases', label: 'Кейсы' },
+    { id: 'contracts', label: 'Контракты' }, { id: 'inventory', label: 'Инвентарь' },
     { id: 'lab', label: 'Skin Lab' }, { id: 'profile', label: 'Кабинет' },
   ]
   if (isAdmin) links.push({ id: 'admin', label: 'Админ' })
@@ -20,7 +21,7 @@ export function Navbar({ tab, setTab, currency, setCurrency, user, isAdmin, rate
     <header className="nav">
       <div className="nav-inner">
         <div className="nav-logo" onClick={() => setTab('home')}>
-          <img src="/logo.png" alt="SkinChance" /><span>SkinChance</span>
+          <img src="/logo.png" alt="SkinChance" />
         </div>
         <nav className="nav-links">
           {links.map((l) => (
@@ -28,11 +29,11 @@ export function Navbar({ tab, setTab, currency, setCurrency, user, isAdmin, rate
           ))}
         </nav>
         <div className="nav-actions">
-          <select className="currency-select" value={currency} onChange={(e) => setCurrency(e.target.value as Currency)} title={ratesUpdated ? `Курс: ${ratesUpdated}` : undefined}>
-            <option value="UAH">{getCurrencyLabel('UAH')}</option>
-            <option value="RUB">{getCurrencyLabel('RUB')}</option>
-            <option value="USD">{getCurrencyLabel('USD')}</option>
-          </select>
+          {onTopUp && (
+            <button className="balance-chip" onClick={onTopUp} title="Баланс DP — нажмите чтобы пополнить">
+              {money(balance)}
+            </button>
+          )}
           {user ? (
             <>
               <button className="btn btn-ghost btn-sm" onClick={() => setTab('profile')}>{user.name}</button>
