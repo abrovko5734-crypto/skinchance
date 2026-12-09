@@ -1,8 +1,8 @@
 import { Icon } from './ui'
 
-interface Props { onClose: () => void; onDemo?: () => void }
+interface Props { onClose: () => void }
 
-export function TopUpModal({ onClose, onDemo }: Props) {
+export function TopUpModal({ onClose }: Props) {
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal">
@@ -34,11 +34,6 @@ export function TopUpModal({ onClose, onDemo }: Props) {
           <a className="btn go" href="https://t.me/Keldisqq" target="_blank" rel="noreferrer">
             Написать @Keldisqq
           </a>
-          {onDemo && (
-            <button className="btn ghost" style={{ width: '100%', marginTop: 10 }} onClick={onDemo}>
-              Демо-пополнение +1 000 DP (гость)
-            </button>
-          )}
           <p className="hint">
             После оплаты администратор зачислит DP на ваш аккаунт через админ-панель.
           </p>

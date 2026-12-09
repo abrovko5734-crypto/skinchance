@@ -1,7 +1,6 @@
-// Единая serverless-функция Vercel: /api/auth?a=login|callback|logout|me|credit|delta
+// Единая serverless-функция Vercel: /api/auth?a=login|callback|logout|me|credit|delta|balance|set|odds|odds_set|odds_user|promos|promo_create|promo_toggle|promo_delete|promo_redeem
 // Вход через Steam OpenID. Баланс в Redis (Upstash). Новый игрок = 0.
-// credit — только админ (VITE_ADMIN_STEAM_IDS), выдаёт DP любому SteamID.
-// delta — изменение баланса текущего пользователя (продажа / кейсы).
+// credit/balance/set/odds_*/promo_* — только админ (VITE_ADMIN_STEAM_IDS), кроме odds (публичный) и promo_redeem (любой залогиненный).
 import { createHmac, timingSafeEqual } from 'node:crypto'
 
 const COOKIE = 'sc_session'
@@ -67,6 +66,20 @@ function getAdminIds(): string[] {
 function isAdmin(id: string): boolean {
   const ids = getAdminIds()
   return ids.length > 0 && ids.includes(String(id))
+}
+
+const EDGE_DEFAULT = 0.02
+const clampEdge = (n: number) => (Number.isFinite(n) ? Math.min(0.9, Math.max(0, n)) : EDGE_DEFAULT)
+
+async function scanKeys(match: string): Promise<string[]> {
+  const out: string[] = []
+  let cur = '0'
+  do {
+    const r = (await redis('SCAN', cur, 'MATCH', match, 'COUNT', '200')) as [string, string[]]
+    cur = r[0]
+    out.push(...(r[1] || []))
+  } while (cur !== '0')
+  return out
 }
 
 async function steamProfile(id: string) {
@@ -150,6 +163,48 @@ export async function GET(req: Request) {
     }
   }
 
+  // Публично: текущий house edge для апгрейдера (глобальный или персональный по ?u=)
+  if (a === 'odds') {
+    const u = url.searchParams.get('u') || ''
+    try {
+      let edge = Number(await redis('GET', 'cfg:edge'))
+      if (!Number.isFinite(edge)) edge = EDGE_DEFAULT
+      if (/^\d{17}$/.test(u)) {
+        const pe = await redis('GET', `cfg:odds:${u}`)
+        if (pe != null) {
+          const n = Number(pe)
+          if (Number.isFinite(n)) edge = n
+        }
+      }
+      return json({ edge })
+    } catch {
+      return json({ edge: EDGE_DEFAULT })
+    }
+  }
+
+  // Админ: список промокодов
+  if (a === 'promos') {
+    const s = readSession(req)
+    if (!s) return json({ error: 'auth', message: 'Нужен вход' }, 401)
+    if (!isAdmin(s.id)) return json({ error: 'forbidden', message: 'Только админ' }, 403)
+    try {
+      const keys = await scanKeys('promo:*')
+      const docs = keys.filter((k) => !k.startsWith('promo:n:') && !k.startsWith('promo:u:'))
+      const list = await Promise.all(docs.map(async (k) => {
+        const raw = await redis('GET', k)
+        if (!raw) return null
+        try {
+          const p = JSON.parse(String(raw)) as Record<string, unknown>
+          const used = Number(await redis('GET', `promo:n:${p.code}`)) || 0
+          return { ...p, used }
+        } catch { return null }
+      }))
+      return json({ promos: list.filter(Boolean) })
+    } catch (e: any) {
+      return json({ error: 'db', message: e?.message || 'База недоступна' }, 502)
+    }
+  }
+
   return json({ error: 'bad_request' }, 400)
 }
 
@@ -214,6 +269,124 @@ export async function POST(req: Request) {
     try {
       await redis('SET', `bal:${targetId}`, String(Math.round(amount * 100) / 100))
       return json({ balance: amount, targetId })
+    } catch (e: any) {
+      return json({ error: 'db', message: e?.message || 'База недоступна' }, 502)
+    }
+  }
+
+  // Админ: глобальный house edge апгрейдера (доля, 0..0.9; 0.02 = 2%)
+  if (a === 'odds_set') {
+    if (!isAdmin(s.id)) return json({ error: 'forbidden', message: 'Только админ' }, 403)
+    const edge = clampEdge(Number(body.edge))
+    try {
+      await redis('SET', 'cfg:edge', String(edge))
+      return json({ ok: true, edge })
+    } catch (e: any) {
+      return json({ error: 'db', message: e?.message || 'База недоступна' }, 502)
+    }
+  }
+
+  // Админ: персональный edge для конкретного SteamID (edge=null — сброс к глобальному)
+  if (a === 'odds_user') {
+    if (!isAdmin(s.id)) return json({ error: 'forbidden', message: 'Только админ' }, 403)
+    const targetId = String(body.steamId || '').trim()
+    if (!/^\d{17}$/.test(targetId)) return json({ error: 'bad_request', message: 'Неверный Steam ID (17 цифр)' }, 400)
+    const raw = body.edge
+    try {
+      if (raw == null || raw === '') {
+        await redis('DEL', `cfg:odds:${targetId}`)
+        return json({ ok: true, targetId, edge: null })
+      }
+      const edge = clampEdge(Number(raw))
+      await redis('SET', `cfg:odds:${targetId}`, String(edge))
+      return json({ ok: true, targetId, edge })
+    } catch (e: any) {
+      return json({ error: 'db', message: e?.message || 'База недоступна' }, 502)
+    }
+  }
+
+  // Админ: создать промокод. type: 'dp' (amount = DP) | 'skin' (amount = ~USD)
+  if (a === 'promo_create') {
+    if (!isAdmin(s.id)) return json({ error: 'forbidden', message: 'Только админ' }, 403)
+    const code = String(body.code || '').trim().toUpperCase()
+    const type = String(body.type || '')
+    const amount = Number(body.amount)
+    const maxUses = Math.floor(Number(body.maxUses))
+    const perUser = Math.floor(Number(body.perUser))
+    if (!/^[A-Z0-9_-]{3,24}$/.test(code)) return json({ error: 'bad_request', message: 'Код: 3–24 символа A-Z 0-9 _ -' }, 400)
+    if (type !== 'dp' && type !== 'skin') return json({ error: 'bad_request', message: 'Тип: dp или skin' }, 400)
+    if (!Number.isFinite(amount) || amount <= 0 || amount > 10_000_000) return json({ error: 'bad_request', message: 'Сумма' }, 400)
+    if (!Number.isInteger(maxUses) || maxUses < 1 || maxUses > 100000) return json({ error: 'bad_request', message: 'Макс. активаций 1..100000' }, 400)
+    if (!Number.isInteger(perUser) || perUser < 1 || perUser > 1000) return json({ error: 'bad_request', message: 'На игрока 1..1000' }, 400)
+    try {
+      const exists = await redis('GET', `promo:${code}`)
+      if (exists) return json({ error: 'exists', message: 'Такой код уже есть' }, 409)
+      const doc = { code, type, amount, maxUses, perUser, active: true, createdAt: new Date().toISOString(), createdBy: s.id }
+      await redis('SET', `promo:${code}`, JSON.stringify(doc))
+      await redis('SET', `promo:n:${code}`, '0')
+      return json({ ok: true, promo: doc })
+    } catch (e: any) {
+      return json({ error: 'db', message: e?.message || 'База недоступна' }, 502)
+    }
+  }
+
+  // Админ: вкл/выкл промокод
+  if (a === 'promo_toggle') {
+    if (!isAdmin(s.id)) return json({ error: 'forbidden', message: 'Только админ' }, 403)
+    const code = String(body.code || '').trim().toUpperCase()
+    try {
+      const raw = await redis('GET', `promo:${code}`)
+      if (!raw) return json({ error: 'not_found', message: 'Код не найден' }, 404)
+      const p = JSON.parse(String(raw)) as Record<string, unknown>
+      p.active = !p.active
+      await redis('SET', `promo:${code}`, JSON.stringify(p))
+      return json({ ok: true, code, active: p.active })
+    } catch (e: any) {
+      return json({ error: 'db', message: e?.message || 'База недоступна' }, 502)
+    }
+  }
+
+  // Админ: удалить промокод
+  if (a === 'promo_delete') {
+    if (!isAdmin(s.id)) return json({ error: 'forbidden', message: 'Только админ' }, 403)
+    const code = String(body.code || '').trim().toUpperCase()
+    try {
+      await redis('DEL', `promo:${code}`, `promo:n:${code}`)
+      const ukeys = await scanKeys(`promo:u:${code}:*`)
+      if (ukeys.length) await redis('DEL', ...ukeys)
+      return json({ ok: true, code })
+    } catch (e: any) {
+      return json({ error: 'db', message: e?.message || 'База недоступна' }, 502)
+    }
+  }
+
+  // Игрок: активировать промокод (любой залогиненный)
+  if (a === 'promo_redeem') {
+    const code = String(body.code || '').trim().toUpperCase()
+    if (!code) return json({ error: 'bad_request', message: 'Укажите код' }, 400)
+    try {
+      const raw = await redis('GET', `promo:${code}`)
+      if (!raw) return json({ error: 'not_found', message: 'Промокод не найден' }, 404)
+      const p = JSON.parse(String(raw)) as { type: string; amount: number; maxUses: number; perUser: number; active: boolean }
+      if (!p.active) return json({ error: 'inactive', message: 'Промокод неактивен' }, 403)
+
+      const usedTotal = Number(await redis('GET', `promo:n:${code}`)) || 0
+      if (usedTotal >= p.maxUses) return json({ error: 'exhausted', message: 'Лимит активаций исчерпан' }, 409)
+
+      const uKey = `promo:u:${code}:${s.id}`
+      const usedBy = Number(await redis('INCR', uKey)) || 0
+      if (usedBy > p.perUser) {
+        await redis('DECR', uKey)
+        return json({ error: 'per_user', message: `Лимит на игрока: ${p.perUser}` }, 409)
+      }
+      await redis('INCR', `promo:n:${code}`)
+
+      if (p.type === 'dp') {
+        await redis('SETNX', `bal:${s.id}`, '0')
+        const balance = Number(await redis('INCRBYFLOAT', `bal:${s.id}`, p.amount))
+        return json({ ok: true, reward: { type: 'dp', amount: p.amount }, balance })
+      }
+      return json({ ok: true, reward: { type: 'skin', usd: p.amount } })
     } catch (e: any) {
       return json({ error: 'db', message: e?.message || 'База недоступна' }, 502)
     }

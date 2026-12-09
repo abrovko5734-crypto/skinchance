@@ -35,6 +35,11 @@ export interface Odds {
 const r2 = (n: number) => Math.round(n * 10000) / 10000
 const clamp = (n: number, a: number, b: number) => Math.min(b, Math.max(a, n))
 
+// Админский house edge (0..0.9), подгружается с /api/auth?a=odds. null = дефолт из конфига.
+let adminEdge: number | null = null
+export function setAdminEdge(e: number | null) { adminEdge = e }
+export function getAdminEdge() { return adminEdge }
+
 /**
  * Основной расчёт.
  * Clover появляется с вероятностью cloverAppearChance.
@@ -56,7 +61,8 @@ export function calcOdds(source: number, target: number, c: OddsConfig = DEFAULT
     }
   }
 
-  let win = r2(clamp((source / target) * 100 * (1 - c.edge), c.minChance, c.maxChance))
+  const edge = adminEdge ?? c.edge
+  let win = r2(clamp((source / target) * 100 * (1 - edge), c.minChance, c.maxChance))
 
   const canHaveClover = win >= 3
   const cloverActive = canHaveClover && (forceClover ?? Math.random() * 100 < c.cloverAppearChance)

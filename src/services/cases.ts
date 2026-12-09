@@ -440,6 +440,84 @@ export const CASES: GameCase[] = [
       d('Sport Gloves', "Pandora's Box", 'FN', 700, 2),
     ],
   },
+  // ===== Новые кейсы =====
+  {
+    id: 'gamma', name: 'Gamma Case', price: 30, hue: 160, rarity: 'common', cat: 'starter', image: 'case-gamma',
+    drops: [
+      d('Galil AR', 'Chatterbox', 'FT', 8, 30),
+      d('FAMAS', 'Mecha Industries', 'FT', 6, 26),
+      d('MAG-7', 'Justice', 'FT', 5, 20),
+      d('Nova', 'Hyper Beast', 'FT', 7, 14),
+      d('Glock-18', 'Water Elemental', 'FT', 4, 8),
+      d('M4A1-S', 'Player Two', 'FT', 15, 2),
+    ],
+  },
+  {
+    id: 'prisma', name: 'Prisma Case', price: 75, hue: 265, rarity: 'rare', cat: 'starter', tag: 'NEW', image: 'case-prisma',
+    drops: [
+      d('MAC-10', 'Neon Rider', 'FT', 20, 32),
+      d('MP9', 'Hydra', 'FT', 12, 26),
+      d('SSG 08', 'Bloodshot', 'FT', 18, 20),
+      d('Desert Eagle', 'Printstream', 'FT', 22, 14),
+      d('AK-47', 'Bloodsport', 'FT', 60, 6),
+      d('Flip Knife', 'Doppler', 'FN', 180, 2),
+    ],
+  },
+  {
+    id: 'recoil', name: 'Recoil Case', price: 190, hue: 15, rarity: 'epic', cat: 'premium', image: 'case-recoil',
+    drops: [
+      d('AK-47', 'Redline', 'FT', 35, 30),
+      d('AK-47', 'Vulcan', 'FT', 55, 24),
+      d('AWP', 'Asiimov', 'FT', 45, 20),
+      d('AWP', 'Neo-Noir', 'FT', 30, 14),
+      d('M4A1-S', 'Hyper Beast', 'FT', 25, 10),
+      d('Karambit', 'Doppler', 'FN', 900, 2),
+    ],
+  },
+  {
+    id: 'clutch', name: 'Clutch Case', price: 680, hue: 55, rarity: 'legendary', cat: 'premium', tag: 'HOT', image: 'case-clutch',
+    drops: [
+      d('AWP', 'Dragon Lore', 'FT', 2200, 26),
+      d('AK-47', 'Fire Serpent', 'FT', 350, 24),
+      d('M4A4', 'Howl', 'FT', 420, 20),
+      d('Karambit', 'Doppler', 'FN', 900, 16),
+      d('Karambit', 'Fade', 'FN', 1400, 10),
+      d('Butterfly Knife', 'Fade', 'FN', 1500, 4),
+    ],
+  },
+  {
+    id: 'souvenir', name: 'Souvenir Case', price: 540, hue: 210, rarity: 'epic', cat: 'limited', tag: 'NEW', image: 'case-souvenir',
+    drops: [
+      d('USP-S', 'Kill Confirmed', 'FT', 8, 30),
+      d('Glock-18', 'Water Elemental', 'FT', 4, 26),
+      d('Desert Eagle', 'Printstream', 'FT', 22, 20),
+      d('AK-47', 'Asiimov', 'FT', 50, 14),
+      d('AWP', 'Asiimov', 'FT', 45, 8),
+      d('Skeleton Knife', 'Fade', 'FN', 800, 2),
+    ],
+  },
+  {
+    id: 'nightmare', name: 'Nightmare Case', price: 2600, hue: 275, rarity: 'mythic', cat: 'luxe', tag: 'HOT', image: 'case-nightmare',
+    drops: [
+      d('Karambit', 'Doppler', 'FN', 900, 30),
+      d('Karambit', 'Fade', 'FN', 1400, 26),
+      d('Butterfly Knife', 'Doppler', 'FN', 1200, 20),
+      d('Classic Knife', 'Fade', 'FN', 420, 14),
+      d('M4A4', 'Howl', 'FN', 420, 8),
+      d('AWP', 'Dragon Lore', 'FN', 2200, 2),
+    ],
+  },
+  {
+    id: 'jackpot', name: 'Jackpot Case', price: 1200, hue: 45, rarity: 'legendary', cat: 'exclusive', tag: 'JACKPOT', image: 'case-jackpot',
+    drops: [
+      d('Karambit', 'Doppler', 'FN', 900, 34),
+      d('Butterfly Knife', 'Doppler', 'FN', 1200, 28),
+      d('M9 Bayonet', 'Doppler', 'FN', 380, 20),
+      d('Karambit', 'Fade', 'FN', 1400, 12),
+      d('Butterfly Knife', 'Fade', 'FN', 1500, 5),
+      d('AWP', 'Dragon Lore', 'FN', 2200, 1),
+    ],
+  },
 ]
 
 const WEAR_MAP: Record<string, Wear> = {

@@ -36,18 +36,32 @@ export async function resolveCase(c: GameCase): Promise<WeightedItem[]> {
   })
 }
 
+/** Округление вверх до «красивого» числа: 1/1.5/2/2.5/3/4/5/7.5 ×10ⁿ. */
+export function niceDpCeil(v: number): number {
+  if (!Number.isFinite(v) || v <= 0) return 0
+  for (let k = Math.floor(Math.log10(v)); k < 9; k++) {
+    const mag = Math.pow(10, k)
+    for (const m of [1, 1.5, 2, 2.5, 3, 4, 5, 7.5]) {
+      const s = m * mag
+      if (s >= v - 1e-9) return Math.round(s)
+    }
+  }
+  return Math.ceil(v / 1e8) * 1e8
+}
+
 /**
  * Цена кейса в DP: не ниже конфиг-цены, но минимум 1.18× от средней
- * DP-стоимости дропов (честный дом-edge, кейс не может быть дешевле содержимого).
+ * DP-стоимости дропов (честный дом-edge), округлённая до красивого числа.
  */
 export function casePriceDp(c: GameCase): number {
   const vals = c.drops
     .map((d) => tablePriceUsd(dropToItem(d)))
     .filter((p): p is number => p != null)
     .map(usdToDp)
-  if (!vals.length) return c.price
+    .map(niceDpCeil)
+  if (!vals.length) return niceDpCeil(c.price)
   const avg = vals.reduce((a, b) => a + b, 0) / vals.length
-  return Math.max(c.price, Math.ceil(avg * 1.18))
+  return niceDpCeil(Math.max(c.price, avg * 1.18))
 }
 
 /** Криптостойкий выбор WeightedItem по шансам. */

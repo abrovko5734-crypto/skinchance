@@ -10,6 +10,7 @@ import { InventoryPage } from './components/InventoryPage'
 import { UpgradesPage } from './components/UpgradesPage'
 import { TopUpModal } from './components/TopUpModal'
 import { fetchMe, emitEvent, isAdminUser, type AuthState, type User } from './lib/auth'
+import { setAdminEdge } from './lib/odds'
 import { load, save, money, usdToDp, setUsdRate } from './lib/storage'
 import { fetchRates } from './services/currency'
 import { catalog } from './services/itemCatalog'
@@ -51,6 +52,15 @@ export default function App() {
     fetchRates().then((r) => { setRates(r); setUsdRate(r.UAH) })
     catalog.load()
   }, [])
+
+  // Edge апгрейдера: глобальный для всех, персональный — для залогиненного по SteamID
+  useEffect(() => {
+    const uid = auth.status === 'in' ? auth.user.id : ''
+    fetch(`/api/auth?a=odds${uid ? `&u=${uid}` : ''}`)
+      .then((r) => r.json())
+      .then((j) => { if (typeof j?.edge === 'number') setAdminEdge(j.edge) })
+      .catch(() => {})
+  }, [auth])
   const userKey = auth.status === 'in' ? auth.user.id : 'guest'
   useEffect(() => {
     if (auth.status !== 'in') return
@@ -154,32 +164,46 @@ export default function App() {
     if (auth.status !== 'in') { toast('Войдите, чтобы активировать промокод'); return }
     const code = promoInput.trim()
     if (!code) return
-    if (code.toLowerCase() === 'start2027') {
-      if (promoHistory.some((p) => p.code.toLowerCase() === 'start2027')) { toast('Промокод уже использован'); return }
-      const targetUsd = 45 / rates.UAH
-      const entries = await catalog.search({ text: '', category: 'all', weapon: '', rarity: '', wear: '', special: 'all', min: targetUsd * 0.4, max: targetUsd * 2.2, sort: 'price-asc' })
+    try {
+      const r = await fetch('/api/auth?a=promo_redeem', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ code }),
+      })
+      const j = await r.json().catch(() => ({}))
+      if (!j.ok || !j.reward) { toast(j.message || 'Промокод не найден или исчерпан'); return }
+
+      const rw = j.reward as { type: 'dp' | 'skin'; amount?: number; usd?: number }
+      const upper = code.toUpperCase()
+      setPromoHistory((h) => [...h, { code: upper, at: new Date().toISOString() }])
+      setPromoInput('')
+
+      if (rw.type === 'dp' && typeof rw.amount === 'number') {
+        if (typeof j.balance === 'number') setServerBal(j.balance)
+        toast(`Промокод активирован: +${money(rw.amount)}`)
+        addXp(30)
+        return
+      }
+
+      // Награда-скин: предмет ~на указанную USD-стоимость
+      const usd = rw.usd ?? 0
+      const entries = await catalog.search({ text: '', category: 'all', weapon: '', rarity: '', wear: '', special: 'all', min: usd * 0.4, max: usd * 2.2, sort: 'price-asc' })
       const reward = entries[0]?.item
       if (reward) {
         const order: Order = {
           order_id: `promo_${Date.now()}_${uid()}`, user_id: auth.user.id, skin_id: reward.id, skin_name: reward.name,
-          price: 0, currency: 'USD', promo_code: 'Start2027', payment_status: 'paid', purchased_at: new Date().toISOString(),
+          price: 0, currency: 'USD', promo_code: upper, payment_status: 'paid', purchased_at: new Date().toISOString(),
         }
-        setOrders((o) => [order, ...o]); setPromoHistory((h) => [...h, { code: 'Start2027', at: new Date().toISOString() }]); setPromoInput('')
+        setOrders((o) => [order, ...o])
         addEntry(reward)
-        toast(`Промокод активирован! Скин: ${reward.name}`); addXp(30)
-        await emitEvent('promo.redeemed', { code: 'Start2027', user_id: auth.user.id, reward_type: 'skin', reward_value: reward.basePriceUsd, reward_currency: 'USD', redeemed_at: new Date().toISOString() })
-      } else toast('Нет подходящего скина для награды')
-      return
+        toast(`Промокод активирован! Скин: ${reward.name}`)
+        addXp(30)
+        await emitEvent('promo.redeemed', { code: upper, user_id: auth.user.id, reward_type: 'skin', reward_value: reward.basePriceUsd, reward_currency: 'USD', redeemed_at: new Date().toISOString() })
+      } else toast('Промокод активирован, но нет подходящего скина')
+    } catch {
+      toast('Ошибка активации промокода')
     }
-    toast('Промокод не найден или неактивен')
-  }
-
-  const demoTopUp = () => {
-    const next = guestBal + 1000
-    setGuestBal(next)
-    save('bal.guest', next)
-    setTopUp(false)
-    toast('+1 000 DP (демо)')
   }
 
   if (auth.status === 'loading') return <div className="app-shell" style={{ paddingTop: 80, textAlign: 'center', color: 'var(--text-muted)' }}>Загрузка…</div>
@@ -188,7 +212,7 @@ export default function App() {
     <div className="app-shell">
       <Navbar tab={tab} setTab={setTab} user={user} isAdmin={isAdmin} balance={balance} onTopUp={() => setTopUp(true)} />
       {tab === 'home' && <HomePage onUpgrade={() => setTab('upgrades')} onCases={() => setTab('cases')} />}
-      {tab === 'cases' && <CasesPage balance={balance} onSpend={changeBalance} onAddItem={handleAddItem} onSell={sellOne} onWin={handleCaseWin} onToast={toast} />}
+      {tab === 'cases' && <CasesPage balance={balance} userKey={userKey} onSpend={changeBalance} onAddItem={handleAddItem} onSell={sellOne} onWin={handleCaseWin} onToast={toast} />}
       {tab === 'upgrades' && (
         <UpgradesPage
           inventory={inventory}
@@ -220,7 +244,7 @@ export default function App() {
               <input value={promoInput} onChange={(e) => setPromoInput(e.target.value)} placeholder="Введите промокод" style={{ flex: 1, minWidth: 160, background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 999, padding: '10px 16px' }} />
               <button className="btn btn-primary" onClick={redeemPromo}>Активировать</button>
             </div>
-            <p style={{ fontSize: '0.8rem', color: 'var(--text-dim)', marginTop: 8 }}>Попробуйте <code style={{ color: 'var(--accent-2)' }}>Start2027</code></p>
+            <p style={{ fontSize: '0.8rem', color: 'var(--text-dim)', marginTop: 8 }}>Промокоды создаёт администрация в админ-панели</p>
           </div>
           <ProfilePage user={user} currency="USD" rates={rates} orders={orders} favorites={[]} lab={lab} promoHistory={promoHistory} />
         </div>
@@ -228,7 +252,7 @@ export default function App() {
       {tab === 'profile' && !user && <div className="empty"><h3>Войдите через Steam</h3><p>Чтобы открыть личный кабинет</p></div>}
       {tab === 'admin' && isAdmin && <AdminPanel orders={orders} />}
       {tab === 'admin' && !isAdmin && <div className="empty"><h3>Доступ запрещён</h3></div>}
-      {topUp && <TopUpModal onClose={() => setTopUp(false)} onDemo={auth.status !== 'in' ? demoTopUp : undefined} />}
+      {topUp && <TopUpModal onClose={() => setTopUp(false)} />}
       <div className="toasts">{toasts.map((t) => <div key={t.id} className="toast">{t.m}</div>)}</div>
     </div>
   )
